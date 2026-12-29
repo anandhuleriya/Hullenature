@@ -1,7 +1,13 @@
-print("VERSION 32 PURE HINDI SAHI PHOTO")
+print("VERSION 37 PHOTO PAKKI")
 import os, json, io, re, subprocess, urllib.parse, asyncio, time
 import requests
 from PIL import Image, ImageDraw, ImageFont
+try:
+    fr = requests.get("https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/NotoSansDevanagari%5Bwdth%2Cwght%5D.ttf", timeout=60)
+    open("NotoSansDevanagari.ttf","wb").write(fr.content)
+    print("Hindi font aa gaya", len(fr.content))
+except Exception as e:
+    print("font fail", e)
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID", "").strip()
@@ -141,6 +147,9 @@ def drive_read_id(svc, fid):
     except Exception as e:
         print("READ ID ERROR", e); return ""
 svc = drive_service()
+for _fn in ["topics", "ongoing", "ho_gaya"]:
+    drive_folder(svc, _fn, DRIVE_FOLDER_ID)
+print("FOLDER BAN GAYE: topics, ongoing, ho_gaya")
 topics_text, topics_id = drive_read(svc, "topics.txt")
 done_text, done_id = drive_read(svc, "ho_gaya_topics.txt")
 done = {x.strip().lower() for x in done_text.splitlines() if x.strip()}
@@ -156,6 +165,9 @@ except Exception:
 if st.get("topic") and st.get("has_next"):
     topic = st["topic"]; part_no = int(st.get("part",1))+1; covered = st.get("covered","")
     print("SERIES chal rahi hai, PART", part_no, topic)
+if part_no > 5:
+    print("Part 5 se upar gaya, naya topic Part 1 se shuru")
+    part_no = 1; topic = ""; covered = ""
 print("PART NO:", part_no)
 manual_outline = ""
 try:
@@ -183,7 +195,7 @@ except Exception as e:
 search_text = wiki_search(topic) if topic else ""
 
 # ---------- Gemini ----------
-prompt = f"""Tum ek Hindi mystery facts reel writer ho. Saara text pure Hindi me Devanagari lipi me likho, jaise: समुंदर की सबसे गहरी जगह. Roman Hindi bilkul mat likho. Sirf jagah aur janwar ke naam English me reh sakte hain, jaise Mariana Trench. Title, hook, caption sab Devanagari me hon.
+prompt = f"""Tum ek Hindi mystery facts reel writer ho. Saara text Hinglish Roman me likho, jaise: Samundar ki sabse gehri jagah. Devanagari bilkul mat likho.
 Topic: {topic if topic else "khud ek naya topic chuno sirf mystery aur nature se, jaise ajeeb janwar, samundar ki gehrai, jungle, pahad, gufa, jheel, registan, aasmaan, purani jagah. Film, cricket, politics, celebrity wala topic bilkul mat chuno"}
 Ye is topic ka PART {part_no} hai.
 Pichle part me ye bataya ja chuka hai, ye mat dohrana: {covered if covered else "kuch nahi, ye pehla part hai"}
@@ -192,11 +204,11 @@ Neeche search se mili asli jaankari hai, script isi par based rakho, isse bahar 
 {search_text if search_text else "(search me kuch nahi mila, apni pakki jaankari use karo)"}
 Sirf JSON do, aur kuch nahi. Format:
 {{"topic":"topic ka naam","title":"chhota title max 6 shabd Hinglish Roman me","hook":"pehli 3 second wali hook line 8-10 shabd Hinglish Roman me","scenes":[{{"text":"24-26 shabd Hinglish Roman me","image_prompt":"realistic photo description in English, no text"}},{{"text":"dusra hissa","image_prompt":"..."}},{{"text":"teesra hissa","image_prompt":"..."}},{{"text":"chautha hissa","image_prompt":"..."}},{{"text":"aakhri hissa","image_prompt":"..."}}],"has_next":true,"next_hook":"agar detail bachi hai to Part {part_no+1} ke liye hook line, warna khali","covered":"is part me jo bataya uska 2 line summary","outlines":["Part 1 me kya hai","Part 2 me kya hoga","Part 3 me kya hoga"],"caption":"Hindi caption hashtags ke sath"}}
-Total 5 scenes, kul 120-130 shabd, 1 minute se zyada bilkul nahi. Pehla scene hook se shuru ho, 0-2 second me shocking ya sawal wali line, intro bilkul nahi.
+Total 5 scenes, kul 120-130 shabd, 1 minute se zyada bilkul nahi. Pehla scene hook se shuru ho, 0-2 second me zor-daar shocking sawal wali line, intro bilkul nahi. Hook aisi ho: "Kya tumhe pata hai...?", "Ye jagah insaan ko nigal leti hai!", "Science bhi iska jawab nahi de paya!" Number ya naam hook me zaroor ho.
 Title 4-6 shabd ka ho, bada aur shocking.
 Dusra scene re-hook se shuru ho, jaise "Lekin asli baat ab hai..." taaki log rukein.
 Aakhri line pehli hook line se judi ho, taaki reel loop me fir se shuru lage.
-Aakhri scene ke aakhir me ek chhoti line: dost ko bhejo, save kar lo. Aur comment sawal: sach hai ya jhooth, comment me batao.
+Aakhri scene ke aakhir me bolo: Next part ke liye comment karo, dost ko bhejo aur save kar lo.
 Caption me 5-7 hashtag hon, aur caption ki pehli line shocking ho.
 Agar is topic par aur detail bachi hai jo is 1 minute me nahi aayi, to has_next true rakho aur aakhri scene ke aakhir me next_hook wali baat bolkar khatam karo, jaise: lekin asli rahasya to Part {part_no+1} me khulega.
 Agar sab khatam ho gaya to has_next false aur aakhri scene me poora jawab dekar khatam karo.
@@ -240,7 +252,7 @@ scenes = data.get("scenes") or [{"text": data.get("fact",""), "image_prompt": da
 scenes = [x for x in scenes if x.get("text")][:5]
 fact = " ".join(x["text"] for x in scenes)
 final_topic = topic or data.get("topic") or title
-has_next = bool(data.get("has_next")) and part_no < 6
+has_next = bool(data.get("has_next")) and part_no < 5 and part_no < 6
 next_hook = data.get("next_hook","")
 print("TITLE:", title); print("HOOK:", hook); print("SCENES:", len(scenes), "PART", part_no, "AGLA PART:", has_next)
 W, H = 1080, 1920
@@ -339,13 +351,14 @@ def get_photo(prompt_text, seed):
     except Exception as e:
         print("openverse fail", e)
     q = urllib.parse.quote(prompt_text + ", photorealistic, cinematic, dramatic light, vertical")
-    try:
-        r = requests.get(f"https://image.pollinations.ai/prompt/{q}?width=720&height=1280&model=turbo&nologo=true&seed={seed}", timeout=180)
-        print("AI photo try", r.status_code)
-        if r.status_code == 200 and len(r.content) > 20000:
-            return Image.open(io.BytesIO(r.content)).convert("RGB")
-    except Exception as e:
-        print("AI photo fail", e)
+    for sd in [seed, seed+100, seed+200]:
+        try:
+            r = requests.get(f"https://image.pollinations.ai/prompt/{q}?width=720&height=1280&model=turbo&nologo=true&seed={sd}", timeout=120)
+            print("AI photo try", r.status_code)
+            if r.status_code == 200 and len(r.content) > 20000:
+                return Image.open(io.BytesIO(r.content)).convert("RGB")
+        except Exception as e:
+            print("AI photo fail", e)
     return None
 last_photo = None
 scene_media = []
@@ -357,8 +370,11 @@ for idx,sc in enumerate(scenes):
     scene_media.append(clip)
     photo = get_photo(sc.get("image_prompt","mysterious place"), idx*7+3)
     if photo is None:
-        photo = last_photo.copy() if last_photo else Image.new("RGB",(720,1280),(15,15,35))
-        print("photo nahi mili, purani/kaali photo use ki, reel nahi rukegi")
+        photo = get_photo(topic + " nature mystery", idx*13+5)
+    if photo is None:
+        photo = last_photo.copy() if last_photo else None
+    if photo is None:
+        raise SystemExit("PHOTO NAHI MILI, reel nahi banegi, topic badal ke fir chalegi")
     last_photo = photo.copy()
     photo=photo.crop((0,0,photo.width,int(photo.height*0.92)))
     scale=max(W/photo.width,H/photo.height)
@@ -388,7 +404,7 @@ total=max(1,len(fact.split())); starts=[]; t=0.0
 for sc in scenes:
     starts.append(t); t+=dur*len(sc["text"].split())/total
 def ts(v): return f"{int(v//3600)}:{int(v%3600//60):02d}:{v%60:05.2f}"
-ass="[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\nStyle: P,DejaVu Sans,40,&H0000D7FF,&H00000000,&H96000000,1,3,1,9,40,40,60\nStyle: T,DejaVu Sans,46,&H00FFFFFF,&H00000000,&H96000000,1,4,2,8,60,60,70\nStyle: H,DejaVu Sans,62,&H0000DCFF,&H00000000,&H96000000,1,5,2,5,70,70,0\nStyle: S,DejaVu Sans,56,&H00FFFFFF,&H00000000,&H96000000,1,4,2,2,90,150,380\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+ass="[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\nStyle: P,Noto Sans Devanagari,40,&H00FF00FF,&H00000000,&H96000000,1,3,1,9,40,40,60\nStyle: T,Noto Sans Devanagari,46,&H0000FFFF,&H00000000,&H96000000,1,4,2,8,60,60,70\nStyle: H,Noto Sans Devanagari,62,&H00FFFF00,&H00000000,&H96000000,1,5,2,5,70,70,0\nStyle: S,Noto Sans Devanagari,56,&H00FFFFFF,&H00000000,&H96000000,1,4,2,2,90,150,380\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
 ass += f"Dialogue: 1,{ts(0)},{ts(dur)},P,,0,0,0,,PART {part_no}\n"
 ass += f"Dialogue: 1,{ts(0)},{ts(dur)},T,,0,0,0,,MYSTERY FACT\\N{title}\n"
 ass += f"Dialogue: 1,{ts(0)},{ts(min(6,dur))},H,,0,0,0,,{hook.upper()}\n"
@@ -415,7 +431,7 @@ for i in range(len(scenes)):
     else:
         inputs+=["-loop","1","-t",str(seg+0.5),"-i",f"frame{i}.png"]
         filters.append(f"[{i}:v]scale=1620:2880,zoompan=z='if(eq(mod({i},2),0),min(1+0.0012*on,1.18),max(1.18-0.0012*on,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={int(seg*30)+15}:s=1080x1920:fps=30,trim=duration={seg},setpts=PTS-STARTPTS[v{i}]")
-filters.append("".join(f"[v{i}]" for i in range(len(scenes)))+f"concat=n={len(scenes)}:v=1:a=0,ass=subs.ass[vout]")
+filters.append("".join(f"[v{i}]" for i in range(len(scenes)))+f"concat=n={len(scenes)}:v=1:a=0,ass=subs.ass:fontsdir=.[vout]")
 filters.append(f"[{len(scenes)}:a]volume=1.0[voice];[{len(scenes)+1}:a]lowpass=f=400,volume=0.05[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=0[aout]")
 subprocess.run(["ffmpeg","-y"]+inputs+["-i","voice.mp3","-f","lavfi","-t",str(dur+1),"-i","anoisesrc=color=pink:amplitude=0.6","-filter_complex",";".join(filters),"-map","[vout]","-map","[aout]","-c:v","libx264","-preset","veryfast","-c:a","aac","-b:a","192k","-pix_fmt","yuv420p","-shortest","reel.mp4"],check=True)
 subprocess.run(["ffmpeg","-y","-ss","1","-i","reel.mp4","-frames:v","1","cover.jpg"],check=False)
