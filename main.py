@@ -1,4 +1,4 @@
-print("VERSION 23 AADMI AWAAZ")
+print("VERSION 25 VIRAL CHEEJEIN")
 import os, json, io, re, subprocess, urllib.parse, asyncio, time
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -142,11 +142,6 @@ def drive_read_id(svc, fid):
         print("READ ID ERROR", e); return ""
 svc = drive_service()
 topics_text, topics_id = drive_read(svc, "topics.txt")
-for tr in trending_topics():
-    if tr.strip() and tr.strip().lower() not in topics_text.lower():
-        topics_text = topics_text.rstrip() + "\n" + tr.strip() + "\n"
-        print("trending topic joda:", tr)
-drive_write(svc, "topics.txt", topics_id, topics_text)
 done_text, done_id = drive_read(svc, "ho_gaya_topics.txt")
 done = {x.strip().lower() for x in done_text.splitlines() if x.strip()}
 topics = [x.strip() for x in topics_text.splitlines() if x.strip() and x.strip().lower() not in done]
@@ -189,7 +184,7 @@ search_text = wiki_search(topic) if topic else ""
 
 # ---------- Gemini ----------
 prompt = f"""Tum ek Hindi mystery facts reel writer ho.
-Topic: {topic if topic else "khud ek naya mystery topic chuno, space, samundar, purani jagah, ajeeb janwar ya insaan ke shareer se"}
+Topic: {topic if topic else "khud ek naya topic chuno sirf mystery aur nature se, jaise ajeeb janwar, samundar ki gehrai, jungle, pahad, gufa, jheel, registan, aasmaan, purani jagah. Film, cricket, politics, celebrity wala topic bilkul mat chuno"}
 Ye is topic ka PART {part_no} hai.
 Pichle part me ye bataya ja chuka hai, ye mat dohrana: {covered if covered else "kuch nahi, ye pehla part hai"}
 {("Tumne is part ke liye ye likh ke diya hai, script isi par banao: " + manual_outline) if manual_outline else ""}
@@ -197,7 +192,12 @@ Neeche search se mili asli jaankari hai, script isi par based rakho, isse bahar 
 {search_text if search_text else "(search me kuch nahi mila, apni pakki jaankari use karo)"}
 Sirf JSON do, aur kuch nahi. Format:
 {{"topic":"topic ka naam","title":"chhota title max 6 shabd Hinglish Roman me","hook":"pehli 3 second wali hook line 8-10 shabd Hinglish Roman me","scenes":[{{"text":"24-26 shabd Hinglish Roman me","image_prompt":"realistic photo description in English, no text"}},{{"text":"dusra hissa","image_prompt":"..."}},{{"text":"teesra hissa","image_prompt":"..."}},{{"text":"chautha hissa","image_prompt":"..."}},{{"text":"aakhri hissa","image_prompt":"..."}}],"has_next":true,"next_hook":"agar detail bachi hai to Part {part_no+1} ke liye hook line, warna khali","covered":"is part me jo bataya uska 2 line summary","outlines":["Part 1 me kya hai","Part 2 me kya hoga","Part 3 me kya hoga"],"caption":"Hindi caption hashtags ke sath"}}
-Total 5 scenes, kul 120-130 shabd, 1 minute se zyada bilkul nahi. Pehla scene hook se shuru ho.
+Total 5 scenes, kul 120-130 shabd, 1 minute se zyada bilkul nahi. Pehla scene hook se shuru ho, 0-2 second me shocking ya sawal wali line, intro bilkul nahi.
+Title 4-6 shabd ka ho, bada aur shocking.
+Dusra scene re-hook se shuru ho, jaise "Lekin asli baat ab hai..." taaki log rukein.
+Aakhri line pehli hook line se judi ho, taaki reel loop me fir se shuru lage.
+Aakhri scene ke aakhir me ek chhoti line: dost ko bhejo, save kar lo. Aur comment sawal: sach hai ya jhooth, comment me batao.
+Caption me 5-7 hashtag hon, aur caption ki pehli line shocking ho.
 Agar is topic par aur detail bachi hai jo is 1 minute me nahi aayi, to has_next true rakho aur aakhri scene ke aakhir me next_hook wali baat bolkar khatam karo, jaise: lekin asli rahasya to Part {part_no+1} me khulega.
 Agar sab khatam ho gaya to has_next false aur aakhri scene me poora jawab dekar khatam karo.
 Har scene me ek pakki baat ho, naam, saal ya number ke sath. Filler bilkul mat likho, jaise "doston aaj hum baat karenge", "dimaag hil jayega", "video ko ant tak dekhein", "asli data alag hai". Sirf topic ki baat karo, dusre kisi insaan ya dusre topic par mat jao. Search wali jaankari topic se mel na khaye to use chhod do.
@@ -407,9 +407,12 @@ for i in range(len(scenes)):
         filters.append(f"[{i}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,trim=duration={seg},setpts=PTS-STARTPTS[v{i}]")
     else:
         inputs+=["-loop","1","-t",str(seg+0.5),"-i",f"frame{i}.png"]
-        filters.append(f"[{i}:v]scale=1620:2880,zoompan=z='if(eq(mod({i},2),0),min(1+0.0007*on,1.14),max(1.14-0.0007*on,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={int(seg*30)+15}:s=1080x1920:fps=30,trim=duration={seg},setpts=PTS-STARTPTS[v{i}]")
+        filters.append(f"[{i}:v]scale=1620:2880,zoompan=z='if(eq(mod({i},2),0),min(1+0.0012*on,1.18),max(1.18-0.0012*on,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={int(seg*30)+15}:s=1080x1920:fps=30,trim=duration={seg},setpts=PTS-STARTPTS[v{i}]")
 filters.append("".join(f"[v{i}]" for i in range(len(scenes)))+f"concat=n={len(scenes)}:v=1:a=0,ass=subs.ass[vout]")
-subprocess.run(["ffmpeg","-y"]+inputs+["-i","voice.mp3","-filter_complex",";".join(filters),"-map","[vout]","-map",f"{len(scenes)}:a","-c:v","libx264","-preset","medium","-c:a","aac","-b:a","192k","-pix_fmt","yuv420p","-shortest","reel.mp4"],check=True)
+filters.append(f"[{len(scenes)}:a]volume=1.0[voice];[{len(scenes)+1}:a]lowpass=f=400,volume=0.05[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=0[aout]")
+subprocess.run(["ffmpeg","-y"]+inputs+["-i","voice.mp3","-f","lavfi","-t",str(dur+1),"-i","anoisesrc=color=pink:amplitude=0.6","-filter_complex",";".join(filters),"-map","[vout]","-map","[aout]","-c:v","libx264","-preset","medium","-c:a","aac","-b:a","192k","-pix_fmt","yuv420p","-shortest","reel.mp4"],check=True)
+subprocess.run(["ffmpeg","-y","-ss","1","-i","reel.mp4","-frames:v","1","cover.jpg"],check=False)
+print("cover.jpg ban gaya")
 print("reel.mp4 ban gaya")
 with open("caption.txt", "w", encoding="utf-8") as f:
     f.write(data.get("caption", title))
