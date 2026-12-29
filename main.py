@@ -1,4 +1,4 @@
-print("VERSION 25 VIRAL CHEEJEIN")
+print("VERSION 32 PURE HINDI SAHI PHOTO")
 import os, json, io, re, subprocess, urllib.parse, asyncio, time
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -183,7 +183,7 @@ except Exception as e:
 search_text = wiki_search(topic) if topic else ""
 
 # ---------- Gemini ----------
-prompt = f"""Tum ek Hindi mystery facts reel writer ho.
+prompt = f"""Tum ek Hindi mystery facts reel writer ho. Saara text pure Hindi me Devanagari lipi me likho, jaise: समुंदर की सबसे गहरी जगह. Roman Hindi bilkul mat likho. Sirf jagah aur janwar ke naam English me reh sakte hain, jaise Mariana Trench. Title, hook, caption sab Devanagari me hon.
 Topic: {topic if topic else "khud ek naya topic chuno sirf mystery aur nature se, jaise ajeeb janwar, samundar ki gehrai, jungle, pahad, gufa, jheel, registan, aasmaan, purani jagah. Film, cricket, politics, celebrity wala topic bilkul mat chuno"}
 Ye is topic ka PART {part_no} hai.
 Pichle part me ye bataya ja chuka hai, ye mat dohrana: {covered if covered else "kuch nahi, ye pehla part hai"}
@@ -239,7 +239,7 @@ hook = data.get("hook", title)
 scenes = data.get("scenes") or [{"text": data.get("fact",""), "image_prompt": data.get("image_prompt","mysterious realistic place")}]
 scenes = [x for x in scenes if x.get("text")][:5]
 fact = " ".join(x["text"] for x in scenes)
-final_topic = data.get("topic", topic or title)
+final_topic = topic or data.get("topic") or title
 has_next = bool(data.get("has_next")) and part_no < 6
 next_hook = data.get("next_hook","")
 print("TITLE:", title); print("HOOK:", hook); print("SCENES:", len(scenes), "PART", part_no, "AGLA PART:", has_next)
@@ -267,7 +267,12 @@ def commons_photo(words, seed=0):
             if ii.get("mime") not in ("image/jpeg","image/png"): continue
             w,h = ii.get("width",0), ii.get("height",0)
             if w < 600 or h < 600: continue
-            cands.append((h/max(1,w), ii.get("thumburl") or ii.get("url")))
+            title_l = pg.get("title","").lower()
+            if any(b in title_l for b in ["painting","icon","mural","fresco","drawing","illustration","saint","church","map","diagram","logo","stamp","coin"]): continue
+            keys = [k for k in words.lower().split() if len(k) > 3]
+            overlap = sum(1 for k in keys if k in title_l)
+            if keys and overlap == 0: continue
+            cands.append((overlap*10 + h/max(1,w), ii.get("thumburl") or ii.get("url")))
         cands.sort(reverse=True)
         cands = cands[seed % len(cands):] + cands[:seed % len(cands)] if cands else cands
         for _, url in cands[:4]:
@@ -286,8 +291,8 @@ def commons_video(words, idx):
         for pg in r.json().get("query",{}).get("pages",{}).values():
             ii = (pg.get("imageinfo") or [{}])[0]
             if ii.get("mime") not in ("video/mp4","video/webm"): continue
-            if ii.get("size",0) > 60000000: continue
-            ir = requests.get(ii["url"], timeout=120, headers={"User-Agent":"mystery-reel/1.0"})
+            if ii.get("size",0) > 80000000: continue
+            ir = requests.get(ii["url"], timeout=180, headers={"User-Agent":"mystery-reel/1.0"})
             if ir.status_code == 200 and len(ir.content) > 100000:
                 path = f"clip{idx}.mp4" if ii["mime"]=="video/mp4" else f"clip{idx}.webm"
                 open(path,"wb").write(ir.content)
@@ -304,8 +309,8 @@ def archive_video(words, idx):
             m = requests.get(f"https://archive.org/metadata/{ident}", timeout=30).json()
             for f in m.get("files",[]):
                 name = f.get("name","")
-                if name.lower().endswith(".mp4") and int(f.get("size",0) or 0) < 50000000:
-                    ir = requests.get(f"https://archive.org/download/{ident}/{name}", timeout=120)
+                if name.lower().endswith(".mp4") and int(f.get("size",0) or 0) < 80000000:
+                    ir = requests.get(f"https://archive.org/download/{ident}/{name}", timeout=180)
                     if ir.status_code == 200 and len(ir.content) > 100000:
                         path = f"clip{idx}.mp4"; open(path,"wb").write(ir.content)
                         print("asli video Archive se:", words)
@@ -314,15 +319,17 @@ def archive_video(words, idx):
         print("archive fail", e)
     return None
 def get_photo(prompt_text, seed):
-    words = (" ".join(prompt_text.split()[:4]) + " " + topic).strip()
+    words = (topic + " " + " ".join(prompt_text.split()[:3])).strip()
     photo = commons_photo(words, seed)
     if photo: return photo
     if topic:
         photo = commons_photo(topic, seed+2)
         if photo: return photo
     try:
-        r = requests.get("https://api.openverse.org/v1/images/", params={"q": words, "page_size": 5}, timeout=30)
-        for item in r.json().get("results", []):
+        r = requests.get("https://api.openverse.org/v1/images/", params={"q": words, "page_size": 12}, timeout=30)
+        results = r.json().get("results", [])
+        results = results[seed % len(results):] + results[:seed % len(results)] if results else results
+        for item in results:
             try:
                 ir = requests.get(item["url"], timeout=60)
                 if ir.status_code == 200 and len(ir.content) > 30000:
@@ -333,7 +340,7 @@ def get_photo(prompt_text, seed):
         print("openverse fail", e)
     q = urllib.parse.quote(prompt_text + ", photorealistic, cinematic, dramatic light, vertical")
     try:
-        r = requests.get(f"https://image.pollinations.ai/prompt/{q}?width=720&height=1280&model=turbo&nologo=true&seed={seed}", timeout=120)
+        r = requests.get(f"https://image.pollinations.ai/prompt/{q}?width=720&height=1280&model=turbo&nologo=true&seed={seed}", timeout=180)
         print("AI photo try", r.status_code)
         if r.status_code == 200 and len(r.content) > 20000:
             return Image.open(io.BytesIO(r.content)).convert("RGB")
@@ -368,7 +375,7 @@ for idx,sc in enumerate(scenes):
 word_times = []
 async def make_voice():
     import edge_tts
-    comm = edge_tts.Communicate(fact, "hi-IN-MadhurNeural", pitch="-15Hz", rate="+6%")
+    comm = edge_tts.Communicate(fact, "hi-IN-MadhurNeural", pitch="-8Hz", rate="+2%")
     with open("voice.mp3","wb") as f:
         async for chunk in comm.stream():
             if chunk["type"] == "audio":
@@ -410,7 +417,7 @@ for i in range(len(scenes)):
         filters.append(f"[{i}:v]scale=1620:2880,zoompan=z='if(eq(mod({i},2),0),min(1+0.0012*on,1.18),max(1.18-0.0012*on,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={int(seg*30)+15}:s=1080x1920:fps=30,trim=duration={seg},setpts=PTS-STARTPTS[v{i}]")
 filters.append("".join(f"[v{i}]" for i in range(len(scenes)))+f"concat=n={len(scenes)}:v=1:a=0,ass=subs.ass[vout]")
 filters.append(f"[{len(scenes)}:a]volume=1.0[voice];[{len(scenes)+1}:a]lowpass=f=400,volume=0.05[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=0[aout]")
-subprocess.run(["ffmpeg","-y"]+inputs+["-i","voice.mp3","-f","lavfi","-t",str(dur+1),"-i","anoisesrc=color=pink:amplitude=0.6","-filter_complex",";".join(filters),"-map","[vout]","-map","[aout]","-c:v","libx264","-preset","medium","-c:a","aac","-b:a","192k","-pix_fmt","yuv420p","-shortest","reel.mp4"],check=True)
+subprocess.run(["ffmpeg","-y"]+inputs+["-i","voice.mp3","-f","lavfi","-t",str(dur+1),"-i","anoisesrc=color=pink:amplitude=0.6","-filter_complex",";".join(filters),"-map","[vout]","-map","[aout]","-c:v","libx264","-preset","veryfast","-c:a","aac","-b:a","192k","-pix_fmt","yuv420p","-shortest","reel.mp4"],check=True)
 subprocess.run(["ffmpeg","-y","-ss","1","-i","reel.mp4","-frames:v","1","cover.jpg"],check=False)
 print("cover.jpg ban gaya")
 print("reel.mp4 ban gaya")
