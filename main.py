@@ -1,4 +1,4 @@
-print("VERSION 21 ARCHIVE VIDEO")
+print("VERSION 23 AADMI AWAAZ")
 import os, json, io, re, subprocess, urllib.parse, asyncio, time
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -203,6 +203,7 @@ Agar sab khatam ho gaya to has_next false aur aakhri scene me poora jawab dekar 
 Har scene me ek pakki baat ho, naam, saal ya number ke sath. Filler bilkul mat likho, jaise "doston aaj hum baat karenge", "dimaag hil jayega", "video ko ant tak dekhein", "asli data alag hai". Sirf topic ki baat karo, dusre kisi insaan ya dusre topic par mat jao. Search wali jaankari topic se mel na khaye to use chhod do.
 outlines me saare part ki list do, jitne part is topic par ban sakte hain, har ek me 1 line ki kya bataya jayega. Part 1 wala pehla hoga.
 Agar baat shareer ke andar ki hai, jaise janwar ya insaan ke body parts, to image_prompt me "anatomy diagram, cross section, inside view, medical illustration" likho taaki andar ki photo bane, bahar ki nahi.
+Number Hindi shabdon me likho, ank mat likho. Jaise 20 saal ki jagah bees saal, 481 feet ki jagah chaar sau ikyasi feet, 2560 ki jagah do hazaar paanch sau saath, 2.3 million ki jagah teis lakh. English number bilkul mat likho, twenty, hundred jaisa kuch nahi.
 Jhoothi baat mat banao."""
 text = ""
 last_error = ""
@@ -257,7 +258,7 @@ def center(d,y,txt,f,fill):
     box=d.textbbox((0,0),txt,font=f)
     d.text(((W-(box[2]-box[0]))/2+3,y+3),txt,font=f,fill=(0,0,0))
     d.text(((W-(box[2]-box[0]))/2,y),txt,font=f,fill=fill)
-def commons_photo(words):
+def commons_photo(words, seed=0):
     try:
         r = requests.get("https://commons.wikimedia.org/w/api.php", params={"action":"query","generator":"search","gsrsearch":words+" filetype:bitmap","gsrnamespace":6,"gsrlimit":10,"prop":"imageinfo","iiprop":"url|size|mime","iiurlwidth":900,"format":"json"}, timeout=30, headers={"User-Agent":"mystery-reel/1.0"})
         cands = []
@@ -268,6 +269,7 @@ def commons_photo(words):
             if w < 600 or h < 600: continue
             cands.append((h/max(1,w), ii.get("thumburl") or ii.get("url")))
         cands.sort(reverse=True)
+        cands = cands[seed % len(cands):] + cands[:seed % len(cands)] if cands else cands
         for _, url in cands[:4]:
             try:
                 ir = requests.get(url, timeout=60, headers={"User-Agent":"mystery-reel/1.0"})
@@ -312,11 +314,11 @@ def archive_video(words, idx):
         print("archive fail", e)
     return None
 def get_photo(prompt_text, seed):
-    words = (topic + " " + " ".join(prompt_text.split()[:3])).strip()
-    photo = commons_photo(words)
+    words = (" ".join(prompt_text.split()[:4]) + " " + topic).strip()
+    photo = commons_photo(words, seed)
     if photo: return photo
     if topic:
-        photo = commons_photo(topic)
+        photo = commons_photo(topic, seed+2)
         if photo: return photo
     try:
         r = requests.get("https://api.openverse.org/v1/images/", params={"q": words, "page_size": 5}, timeout=30)
@@ -366,7 +368,7 @@ for idx,sc in enumerate(scenes):
 word_times = []
 async def make_voice():
     import edge_tts
-    comm = edge_tts.Communicate(fact, "en-IN-NeerjaNeural", pitch="-10Hz", rate="+8%")
+    comm = edge_tts.Communicate(fact, "hi-IN-MadhurNeural", pitch="-15Hz", rate="+6%")
     with open("voice.mp3","wb") as f:
         async for chunk in comm.stream():
             if chunk["type"] == "audio":
