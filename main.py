@@ -1,99 +1,174 @@
-
-import os, requests, time, urllib.parse, textwrap, subprocess
+import os, json, io, re, subprocess, urllib.parse, asyncio
+import requests
 from PIL import Image, ImageDraw, ImageFont
 
-GEMINI=os.environ["GEMINI_API_KEY"]; TOKEN=os.environ["IG_ACCESS_TOKEN"]; USER_ID=os.environ["IG_USER_ID"]
-PAGE_NAME="@tumhara_page"  # <-- yaha apna page naam likhna
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID", "").strip()
+GOOGLE_DRIVE_JSON = os.environ.get("GOOGLE_DRIVE_JSON", "").strip()
 
-
-# --- DRIVE ACCESS ---
-import io, json
-from google.oauth2 import service_account
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
-
+# ---------- Drive ----------
 def drive_service():
-    info=json.loads(os.environ["GOOGLE_DRIVE_JSON"])
-    creds=service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/drive"])
-    return build("drive","v3",credentials=creds)
+    if not GOOGLE_DRIVE_JSON or not DRIVE_FOLDER_ID:
+        print("Drive secret nahi mila, auto topic chalega")
+        return None
+    try:
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build
+        info = json.loads(GOOGLE_DRIVE_JSON)
+        creds = service_account.Credentials.from_service_account_info(
+            info, scopes=["https://www.googleapis.com/auth/drive"])
+        return build("drive", "v3", credentials=creds)
+    except Exception as e:
+        print("DRIVE ERROR:", e)
+        return None
 
-def drive_find(service, name):
-    folder=os.environ["DRIVE_FOLDER_ID"]
-    q=f"name='{name}' and '{folder}' in parents and trashed=false"
-    files=service.files().list(q=q,fields="files(id,name)").execute().get("files",[])
-    return files[0]["id"] if files else None
+def drive_read(svc, name):
+    if not svc:
+        return "", None
+    try:
+        from googleapiclient.http import MediaIoBaseDownload
+        q = f"name='{name}' and '{DRIVE_FOLDER_ID}' in parents and trashed=false"
+        files = svc.files().list(q=q, fields="files(id,name)").execute().get("files", [])
+        if not files:
+            print(name, "Drive me nahi mili")
+            return "", None
+        fid = files[0]["id"]
+        buf = io.BytesIO()
+        dl = MediaIoBaseDownload(buf, svc.files().get_media(fileId=fid))
+        done = False
+        while not done:
+            _, done = dl.next_chunk()
+        return buf.getvalue().decode("utf-8", "ignore"), fid
+    except Exception as e:
+        print("DRIVE READ ERROR:", name, e)
+        return "", None
 
-def drive_read_text(service, name):
-    fid=drive_find(service,name)
-    if not fid: return "", None
-    data=io.BytesIO(); MediaIoBaseDownload(data, service.files().get_media(fileId=fid)).next_chunk()
-    return data.getvalue().decode("utf-8"), fid
+def drive_append(svc, name, fid, old, line):
+    if not svc or not fid:
+        return
+    try:
+        from googleapiclient.http import MediaIoBaseUpload
+        data = (old.rstrip() + "\n" + line + "\n").encode()
+        svc.files().update(fileId=fid, media_body=MediaIoBaseUpload(io.BytesIO(data), mimetype="text/plain")).execute()
+        print("ho_gaya me likh diya:", line)
+    except Exception as e:
+        print("DRIVE WRITE ERROR:", e)
 
-def drive_write_text(service, fid, text):
-    if fid:
-        service.files().update(fileId=fid, media_body=MediaIoBaseUpload(io.BytesIO(text.encode()),mimetype="text/plain")).execute()
+svc = drive_service()
+topics_text, _ = drive_read(svc, "topics.txt")
+done_text, done_id = drive_read(svc, "ho_gaya_topics.txt")
+done = {x.strip().lower() for x in done_text.splitlines() if x.strip()}
+topics = [x.strip() for x in topics_text.splitlines() if x.strip() and x.strip().lower() not in done]
+topic = topics[0] if topics else ""
+print("TOPIC:", topic if topic else "AUTO (Drive khali ya sab ho gaya)")
 
-def drive_download_audio(service):
-    # audio naam ke folder me se pehla mp3, na mile to None
-    folder=os.environ["DRIVE_FOLDER_ID"]
-    q=f"'{folder}' in parents and mimeType contains 'audio' and trashed=false"
-    files=service.files().list(q=q,fields="files(id,name)").execute().get("files",[])
-    if not files: return None
-    data=io.BytesIO(); MediaIoBaseDownload(data, service.files().get_media(fileId=files[0]["id"])).next_chunk()
-    open("bg.mp3","wb").write(data.getvalue()); return "bg.mp3"
-# --- DRIVE ACCESS KHATAM ---
+# ---------- Gemini ----------
+prompt = f"""Tum ek Hindi mystery facts reel writer ho.
+Topic: {topic if topic else "khud ek naya mystery topic chuno, space, samundar, purani jagah, ajeeb janwar ya insaan ke shareer se"}
+Sirf JSON do, aur kuch nahi. Format:
+{{"topic":"topic ka naam","title":"chhota title max 6 shabd Hinglish Roman me, Devanagari mat likho","fact":"45-60 shabd ka mystery fact asan Hinglish Roman me, Devanagari mat likho, bolne ke liye","image_prompt":"realistic photo description in English, no text in image","caption":"Hindi caption hashtags ke sath"}}
+Fact sach par based ho, jhoothi baat mat banao."""
 
-# 1 topic Drive se uthao
-service=drive_service()
-topics_text, topics_fid = drive_read_text(service, "topics.txt")
-topics=[l.strip() for l in topics_text.splitlines() if l.strip()]
-topic=topics[0] if topics else None
+text = ""
+last_error = ""
+for model in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    try:
+        resp = requests.post(url, timeout=60,
+            headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"},
+            json={"contents": [{"parts": [{"text": prompt}]}],
+                  "generationConfig": {"temperature": 0.8}})
+        r = resp.json()
+        print("MODEL:", model, "STATUS:", resp.status_code)
+        if "candidates" in r:
+            text = r["candidates"][0]["content"]["parts"][0]["text"]
+            break
+        last_error = str(r)
+        print("GEMINI JAWAB:", r)
+    except Exception as e:
+        last_error = str(e)
+        print("GEMINI ERROR:", model, e)
 
-# 2 Gemini se fact likhwao
-prompt=f"Mystery fact topic: {topic}. Hindi Hinglish me sirf 3 line me fact likho, pehli line title ho. Example format:\nTITLE: ...\nFACT: ..." if topic else "Ek naya mystery fact topic khud chuno jo pehle na aaya ho. Hindi Hinglish me sirf 3 line me fact likho, pehli line title ho. Format:\nTITLE: ...\nFACT: ..."
-r=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI}",json={"contents":[{"parts":[{"text":prompt}]}]}).json()
-text=r["candidates"][0]["content"]["parts"][0]["text"]
-title=text.split("TITLE:")[1].split("FACT:")[0].strip() if "TITLE:" in text else (topic or "Mystery Fact")
-fact=text.split("FACT:")[1].strip() if "FACT:" in text else text
-print(title,fact)
+if not text:
+    raise SystemExit("Gemini ne jawab nahi diya. Upar GEMINI JAWAB dekho. " + last_error[:500])
 
-# 3 Real wali image - Pollinations free, style fix
-img_prompt=urllib.parse.quote(f"{title}, photorealistic, dark mystery, cinematic lighting, ultra detailed, no text")
-img_data=requests.get(f"https://image.pollinations.ai/prompt/{img_prompt}?width=900&height=800&model=flux&nologo=true",timeout=120).content
-open("topic.jpg","wb").write(img_data)
+clean = re.sub(r"```json|```", "", text).strip()
+data = json.loads(clean[clean.find("{"):clean.rfind("}")+1])
+title = data.get("title", "Mystery Fact")
+fact = data.get("fact", "")
+img_prompt = data.get("image_prompt", "mysterious realistic place, cinematic light")
+final_topic = data.get("topic", topic or title)
+print("TITLE:", title)
+print("FACT:", fact)
 
-# 4 Fix background pe lagao
-W,H=1080,1920
-img=Image.new("RGB",(W,H),(10,10,18)); d=ImageDraw.Draw(img)
-for y in range(H):
-    c=int(10+25*y/H); d.line([(0,y),(W,y)],fill=(c//2,c//2,c+10))
-d.rounded_rectangle([40,40,W-40,H-40],radius=40,outline=(212,175,55),width=6)
-def font(sz,b=False):
-    p="/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if b else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-    return ImageFont.truetype(p,sz)
-def center(t,y,f,fill):
-    w=d.textbbox((0,0),t,font=f)[2]; d.text(((W-w)/2,y),t,font=f,fill=fill); return y+f.size+20
-center("MYSTERY FACT",140,font(68,True),(212,175,55))
-topic_img=Image.open("topic.jpg").convert("RGB").resize((900,800))
-img.paste(topic_img,(90,280)); d=ImageDraw.Draw(img)
-d.rounded_rectangle([90,280,W-90,1080],radius=30,outline=(212,175,55),width=4)
-y=1160
-for line in textwrap.wrap(title,22): y=center(line,y,font(62,True),(255,255,255))
-y+=20
-for line in textwrap.wrap(fact,32): y=center(line,y,font(50),(230,230,230))
-center(PAGE_NAME,1720,font(46,True),(212,175,55))
-img.save("reel.png")
+# ---------- Real image (Flux) ----------
+img_url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(img_prompt + ", photorealistic, real photo, detailed")
+           + "?width=1080&height=1080&model=flux&nologo=true")
+print("Photo ban rahi hai...")
+ir = requests.get(img_url, timeout=180)
+ir.raise_for_status()
+photo = Image.open(io.BytesIO(ir.content)).convert("RGB").resize((920, 920))
 
-# 5 Voice - Swara halki deep
-subprocess.run(["edge-tts","--voice","hi-IN-SwaraNeural","--pitch=-10Hz","--text",f"{title}. {fact}","--write-media","voice.mp3"],check=True)
+# ---------- Fixed background ----------
+W, H = 1080, 1920
+bg = Image.new("RGB", (W, H), (8, 8, 12))
+d = ImageDraw.Draw(bg)
+d.rectangle([28, 28, W-28, H-28], outline=(212, 175, 55), width=6)
+d.rectangle([48, 48, W-48, H-48], outline=(120, 95, 25), width=2)
 
-# 6 Video banao
-subprocess.run(["ffmpeg","-y","-loop","1","-i","reel.png","-i","voice.mp3","-c:v","libx264","-tune","stillimage","-c:a","aac","-pix_fmt","yuv420p","-shortest","reel.mp4"],check=True)
+def font(size):
+    for p in ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+              "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"]:
+        if os.path.exists(p):
+            try:
+                return ImageFont.truetype(p, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
 
-# 7 Instagram post - video ko repo me commit karke raw link se (workflow karega) / yaha container
-print("reel.mp4 ban gayi")
-# topic ho_gaya me
-if topics:
-    drive_write_text(service, topics_fid, "\n".join(topics[1:]))
-    old, old_fid = drive_read_text(service, "ho_gaya_topics.txt")
-    if old_fid: drive_write_text(service, old_fid, old.rstrip()+"\n"+topics[0]+"\n")
+def center(y, txt, f, fill):
+    box = d.textbbox((0, 0), txt, font=f)
+    d.text(((W-(box[2]-box[0]))/2, y), txt, font=f, fill=fill)
+
+def wrap(txt, f, maxw):
+    lines, line = [], ""
+    for w in txt.split():
+        t = (line + " " + w).strip()
+        if d.textbbox((0, 0), t, font=f)[2] <= maxw:
+            line = t
+        else:
+            lines.append(line); line = w
+    if line:
+        lines.append(line)
+    return lines
+
+center(95, "MYSTERY FACT", font(72), (212, 175, 55))
+y = 210
+for line in wrap(title, font(54), 920):
+    center(y, line, font(54), (255, 255, 255)); y += 68
+bg.paste(photo, (80, 400))
+d.rectangle([80, 400, 1000, 1320], outline=(212, 175, 55), width=5)
+y = 1370
+for line in wrap(fact, font(42), 920)[:7]:
+    center(y, line, font(42), (235, 235, 235)); y += 56
+bg.save("frame.png")
+print("frame.png ban gaya")
+
+# ---------- Voice ----------
+async def make_voice():
+    import edge_tts
+    await edge_tts.Communicate(fact, "hi-IN-SwaraNeural", pitch="-10Hz").save("voice.mp3")
+asyncio.run(make_voice())
+print("voice ban gayi")
+
+# ---------- Reel ----------
+subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", "frame.png", "-i", "voice.mp3",
+                "-c:v", "libx264", "-tune", "stillimage", "-c:a", "aac", "-b:a", "192k",
+                "-pix_fmt", "yuv420p", "-shortest", "reel.mp4"], check=True)
+print("reel.mp4 ban gaya")
+
+with open("caption.txt", "w", encoding="utf-8") as f:
+    f.write(data.get("caption", title))
+
+drive_append(svc, "ho_gaya_topics.txt", done_id, done_text, final_topic)
+print("HO GAYA")
