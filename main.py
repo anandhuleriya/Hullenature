@@ -71,23 +71,31 @@ Fact sach par based ho, jhoothi baat mat banao."""
 
 text = ""
 last_error = ""
-for model in ["gemini-3.8-flash", "gemini-flash-latest", "gemini-2.5-flash"]:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    try:
-        resp = requests.post(url, timeout=60,
-            headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"},
-            json={"contents": [{"parts": [{"text": prompt}]}],
-                  "generationConfig": {"temperature": 0.8}})
-        r = resp.json()
-        print("MODEL:", model, "STATUS:", resp.status_code)
-        if "candidates" in r:
-            text = r["candidates"][0]["content"]["parts"][0]["text"]
-            break
-        last_error = str(r)
-        print("GEMINI JAWAB:", r)
-    except Exception as e:
-        last_error = str(e)
-        print("GEMINI ERROR:", model, e)
+import time
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash-lite", "gemini-3.8-flash", "gemini-flash-lite-latest"]
+for round_no in range(3):
+    if text:
+        break
+    if round_no:
+        print("Bheed hai, 20 second ruk ke dubara try...")
+        time.sleep(20)
+    for model in MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            resp = requests.post(url, timeout=45,
+                headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"},
+                json={"contents": [{"parts": [{"text": prompt}]}],
+                      "generationConfig": {"temperature": 0.8}})
+            r = resp.json()
+            print("MODEL:", model, "STATUS:", resp.status_code)
+            if "candidates" in r:
+                text = r["candidates"][0]["content"]["parts"][0]["text"]
+                break
+            last_error = str(r)
+            print("GEMINI JAWAB:", r)
+        except Exception as e:
+            last_error = str(e)
+            print("GEMINI ERROR:", model, e)
 
 if not text:
     raise SystemExit("Gemini ne jawab nahi diya. Upar GEMINI JAWAB dekho. " + last_error[:500])
@@ -149,26 +157,4 @@ for line in wrap(title, font(54), 920):
 bg.paste(photo, (80, 400))
 d.rectangle([80, 400, 1000, 1320], outline=(212, 175, 55), width=5)
 y = 1370
-for line in wrap(fact, font(42), 920)[:7]:
-    center(y, line, font(42), (235, 235, 235)); y += 56
-bg.save("frame.png")
-print("frame.png ban gaya")
-
-# ---------- Voice ----------
-async def make_voice():
-    import edge_tts
-    await edge_tts.Communicate(fact, "hi-IN-SwaraNeural", pitch="-10Hz").save("voice.mp3")
-asyncio.run(make_voice())
-print("voice ban gayi")
-
-# ---------- Reel ----------
-subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", "frame.png", "-i", "voice.mp3",
-                "-c:v", "libx264", "-tune", "stillimage", "-c:a", "aac", "-b:a", "192k",
-                "-pix_fmt", "yuv420p", "-shortest", "reel.mp4"], check=True)
-print("reel.mp4 ban gaya")
-
-with open("caption.txt", "w", encoding="utf-8") as f:
-    f.write(data.get("caption", title))
-
-drive_append(svc, "ho_gaya_topics.txt", done_id, done_text, final_topic)
-print("HO GAYA")
+for line in wrap(fact, font(
