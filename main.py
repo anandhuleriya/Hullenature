@@ -1,4 +1,4 @@
-print("VERSION 9 LADKI AWAAZ TEXT SYNC")
+print("VERSION 10 PHOTO FIX")
 import os, json, io, re, subprocess, urllib.parse, asyncio, time
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -168,15 +168,44 @@ def center(d,y,txt,f,fill):
     box=d.textbbox((0,0),txt,font=f)
     d.text(((W-(box[2]-box[0]))/2+3,y+3),txt,font=f,fill=(0,0,0))
     d.text(((W-(box[2]-box[0]))/2,y),txt,font=f,fill=fill)
-for idx,sc in enumerate(scenes):
-    url="https://image.pollinations.ai/prompt/"+urllib.parse.quote(sc.get("image_prompt","mysterious place")+", photorealistic, real photo, cinematic, dramatic light, vertical")+f"?width=1080&height=1920&model=flux&nologo=true&seed={idx*7+3}"
-    print("Photo",idx+1,"ban rahi hai...")
-    for tn in range(3):
+def get_photo(prompt_text, seed):
+    q = urllib.parse.quote(prompt_text + ", photorealistic, cinematic, dramatic light, vertical")
+    urls = [
+        f"https://image.pollinations.ai/prompt/{q}?width=720&height=1280&model=turbo&nologo=true&seed={seed}",
+        f"https://image.pollinations.ai/prompt/{q}?width=720&height=1280&nologo=true&seed={seed}",
+    ]
+    for url in urls:
         try:
-            ir=requests.get(url,timeout=180); ir.raise_for_status(); break
+            r = requests.get(url, timeout=120)
+            print("photo try", r.status_code, url[:60])
+            if r.status_code == 200 and len(r.content) > 20000:
+                return Image.open(io.BytesIO(r.content)).convert("RGB")
         except Exception as e:
-            print("photo fail",e); time.sleep(10)
-    photo=Image.open(io.BytesIO(ir.content)).convert("RGB")
+            print("photo fail", e)
+        time.sleep(5)
+    # free asli photo search
+    try:
+        words = " ".join(prompt_text.split()[:4])
+        r = requests.get("https://api.openverse.org/v1/images/", params={"q": words, "page_size": 5, "license_type": "all"}, timeout=30)
+        for item in r.json().get("results", []):
+            try:
+                ir = requests.get(item["url"], timeout=60)
+                if ir.status_code == 200 and len(ir.content) > 20000:
+                    print("asli photo mili:", words)
+                    return Image.open(io.BytesIO(ir.content)).convert("RGB")
+            except Exception:
+                pass
+    except Exception as e:
+        print("openverse fail", e)
+    return None
+last_photo = None
+for idx,sc in enumerate(scenes):
+    print("Photo",idx+1,"ban rahi hai...")
+    photo = get_photo(sc.get("image_prompt","mysterious place"), idx*7+3)
+    if photo is None:
+        photo = last_photo.copy() if last_photo else Image.new("RGB",(720,1280),(15,15,35))
+        print("photo nahi mili, purani/kaali photo use ki, reel nahi rukegi")
+    last_photo = photo.copy()
     photo=photo.crop((0,0,photo.width,int(photo.height*0.92)))
     scale=max(W/photo.width,H/photo.height)
     photo=photo.resize((int(photo.width*scale)+1,int(photo.height*scale)+1))
