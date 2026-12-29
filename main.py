@@ -1,4 +1,5 @@
-import os, json, io, re, subprocess, urllib.parse, asyncio
+print("VERSION 5 NAYI FILE")
+import os, json, io, re, subprocess, urllib.parse, asyncio, time
 import requests
 from PIL import Image, ImageDraw, ImageFont
 
@@ -71,24 +72,28 @@ Fact sach par based ho, jhoothi baat mat banao."""
 
 text = ""
 last_error = ""
-for model in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    try:
-        resp = requests.post(url, timeout=60,
-            headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"},
-            json={"contents": [{"parts": [{"text": prompt}]}],
-                  "generationConfig": {"temperature": 0.8, "responseMimeType": "application/json"}})
-        r = resp.json()
-        print("MODEL:", model, "STATUS:", resp.status_code)
-        if "candidates" in r:
-            text = "".join(x.get("text","") for x in r["candidates"][0]["content"]["parts"])
-            break
-        last_error = str(r)
-        print("GEMINI JAWAB:", r)
-    except Exception as e:
-        last_error = str(e)
-        print("GEMINI ERROR:", model, e)
-
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash-lite", "gemini-3.8-flash", "gemini-flash-lite-latest"]
+for round_no in range(3):
+    if text:
+        break
+    if round_no:
+        print("Bheed hai, 20 second ruk ke dubara try...")
+        time.sleep(20)
+    for model in MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            resp = requests.post(url, timeout=45, headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"}, json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.8, "responseMimeType": "application/json"}})
+            r = resp.json()
+            print("MODEL:", model, "STATUS:", resp.status_code)
+            if "candidates" in r:
+                text = "".join(x.get("text","") for x in r["candidates"][0]["content"]["parts"])
+                if text.strip():
+                    break
+            last_error = str(r)
+            print("GEMINI JAWAB:", r)
+        except Exception as e:
+            last_error = str(e)
+            print("GEMINI ERROR:", model, e)
 if not text:
     raise SystemExit("Gemini ne jawab nahi diya. Upar GEMINI JAWAB dekho. " + last_error[:500])
 
