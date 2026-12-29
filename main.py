@@ -1,4 +1,4 @@
-print("VERSION 5 NAYI FILE")
+print("VERSION 9 LADKI AWAAZ TEXT SYNC")
 import os, json, io, re, subprocess, urllib.parse, asyncio, time
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -55,6 +55,34 @@ def drive_append(svc, name, fid, old, line):
     except Exception as e:
         print("DRIVE WRITE ERROR:", e)
 
+def drive_write(svc, name, fid, text):
+    if not svc: return
+    try:
+        from googleapiclient.http import MediaIoBaseUpload
+        media = MediaIoBaseUpload(io.BytesIO(text.encode()), mimetype="text/plain")
+        if fid:
+            svc.files().update(fileId=fid, media_body=media).execute()
+        else:
+            svc.files().create(body={"name": name, "parents": [DRIVE_FOLDER_ID]}, media_body=media).execute()
+        print(name, "likh diya")
+    except Exception as e:
+        print("DRIVE WRITE ERROR:", e)
+def wiki_search(q):
+    out = ""
+    for lang in ["hi", "en"]:
+        try:
+            r = requests.get(f"https://{lang}.wikipedia.org/w/api.php", params={"action":"query","list":"search","srsearch":q,"format":"json","srlimit":2}, timeout=20, headers={"User-Agent":"mystery-reel/1.0"})
+            hits = r.json().get("query",{}).get("search",[])
+            for h in hits:
+                r2 = requests.get(f"https://{lang}.wikipedia.org/w/api.php", params={"action":"query","prop":"extracts","explaintext":1,"titles":h["title"],"format":"json"}, timeout=20, headers={"User-Agent":"mystery-reel/1.0"})
+                pages = r2.json().get("query",{}).get("pages",{})
+                for pg in pages.values():
+                    out += pg.get("extract","")[:3500] + "\n"
+            if len(out) > 800: break
+        except Exception as e:
+            print("SEARCH ERROR", lang, e)
+    print("SEARCH se mila:", len(out), "akshar")
+    return out[:7000]
 svc = drive_service()
 topics_text, _ = drive_read(svc, "topics.txt")
 done_text, done_id = drive_read(svc, "ho_gaya_topics.txt")
@@ -62,14 +90,31 @@ done = {x.strip().lower() for x in done_text.splitlines() if x.strip()}
 topics = [x.strip() for x in topics_text.splitlines() if x.strip() and x.strip().lower() not in done]
 topic = topics[0] if topics else ""
 print("TOPIC:", topic if topic else "AUTO (Drive khali ya sab ho gaya)")
+series_text, series_id = drive_read(svc, "series.txt")
+part_no = 1; covered = ""
+try:
+    st = json.loads(series_text) if series_text.strip() else {}
+except Exception:
+    st = {}
+if st.get("topic") and st.get("has_next"):
+    topic = st["topic"]; part_no = int(st.get("part",1))+1; covered = st.get("covered","")
+    print("SERIES chal rahi hai, PART", part_no, topic)
+print("PART NO:", part_no)
+search_text = wiki_search(topic) if topic else ""
 
 # ---------- Gemini ----------
 prompt = f"""Tum ek Hindi mystery facts reel writer ho.
 Topic: {topic if topic else "khud ek naya mystery topic chuno, space, samundar, purani jagah, ajeeb janwar ya insaan ke shareer se"}
+Ye is topic ka PART {part_no} hai.
+Pichle part me ye bataya ja chuka hai, ye mat dohrana: {covered if covered else "kuch nahi, ye pehla part hai"}
+Neeche search se mili asli jaankari hai, script isi par based rakho, isse bahar ki baat mat banao:
+{search_text if search_text else "(search me kuch nahi mila, apni pakki jaankari use karo)"}
 Sirf JSON do, aur kuch nahi. Format:
-{{"topic":"topic ka naam","title":"chhota title max 6 shabd Hinglish Roman me, Devanagari mat likho","fact":"45-60 shabd ka mystery fact asan Hinglish Roman me, Devanagari mat likho, bolne ke liye","image_prompt":"realistic photo description in English, no text in image","caption":"Hindi caption hashtags ke sath"}}
-Fact sach par based ho, jhoothi baat mat banao."""
-
+{{"topic":"topic ka naam","title":"chhota title max 6 shabd Hinglish Roman me","hook":"pehli 3 second wali hook line 8-10 shabd Hinglish Roman me","scenes":[{{"text":"28-32 shabd Hinglish Roman me","image_prompt":"realistic photo description in English, no text"}},{{"text":"dusra hissa","image_prompt":"..."}},{{"text":"teesra hissa","image_prompt":"..."}},{{"text":"chautha hissa","image_prompt":"..."}},{{"text":"aakhri hissa","image_prompt":"..."}}],"has_next":true,"next_hook":"agar detail bachi hai to Part {part_no+1} ke liye hook line, warna khali","covered":"is part me jo bataya uska 2 line summary","caption":"Hindi caption hashtags ke sath"}}
+Total 5 scenes, kul 140-160 shabd, takreeban 1 minute. Pehla scene hook se shuru ho.
+Agar is topic par aur detail bachi hai jo is 1 minute me nahi aayi, to has_next true rakho aur aakhri scene ke aakhir me next_hook wali baat bolkar khatam karo, jaise: lekin asli rahasya to Part {part_no+1} me khulega.
+Agar sab khatam ho gaya to has_next false aur aakhri scene me poora jawab dekar khatam karo.
+Jhoothi baat mat banao."""
 text = ""
 last_error = ""
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash-lite", "gemini-3.8-flash", "gemini-flash-lite-latest"]
@@ -77,7 +122,6 @@ for round_no in range(3):
     if text:
         break
     if round_no:
-        print("Bheed hai, 20 second ruk ke dubara try...")
         time.sleep(20)
     for model in MODELS:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -89,96 +133,117 @@ for round_no in range(3):
                 text = "".join(x.get("text","") for x in r["candidates"][0]["content"]["parts"])
                 if text.strip():
                     break
-            last_error = str(r)
-            print("GEMINI JAWAB:", r)
+            last_error = str(r); print("GEMINI JAWAB:", r)
         except Exception as e:
-            last_error = str(e)
-            print("GEMINI ERROR:", model, e)
+            last_error = str(e); print("GEMINI ERROR:", model, e)
 if not text:
     raise SystemExit("Gemini ne jawab nahi diya. Upar GEMINI JAWAB dekho. " + last_error[:500])
 
-print("GEMINI TEXT:", text[:1000])
 clean = re.sub(r"```json|```", "", text).strip()
 try:
     data = json.loads(clean[clean.find("{"):clean.rfind("}")+1])
-except Exception as e:
-    print("JSON parse fail, seedha text use kar raha hu:", e)
-    data = {"topic": topic or "Mystery", "title": "Mystery Fact", "fact": clean[:350], "image_prompt": "mysterious realistic place, cinematic light", "caption": clean[:200]}
+except Exception:
+    data = {"topic": topic or "Mystery", "title": "Mystery Fact", "fact": clean[:350], "image_prompt": "mysterious realistic place", "caption": clean[:200]}
 title = data.get("title", "Mystery Fact")
-fact = data.get("fact", "")
-img_prompt = data.get("image_prompt", "mysterious realistic place, cinematic light")
+hook = data.get("hook", title)
+scenes = data.get("scenes") or [{"text": data.get("fact",""), "image_prompt": data.get("image_prompt","mysterious realistic place")}]
+scenes = [x for x in scenes if x.get("text")][:5]
+fact = " ".join(x["text"] for x in scenes)
 final_topic = data.get("topic", topic or title)
-print("TITLE:", title)
-print("FACT:", fact)
-
-# ---------- Real image (Flux) ----------
-img_url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(img_prompt + ", photorealistic, real photo, detailed")
-           + "?width=1080&height=1080&model=flux&nologo=true")
-print("Photo ban rahi hai...")
-ir = requests.get(img_url, timeout=180)
-ir.raise_for_status()
-photo = Image.open(io.BytesIO(ir.content)).convert("RGB").resize((920, 920))
-
-# ---------- Fixed background ----------
+has_next = bool(data.get("has_next")) and part_no < 6
+next_hook = data.get("next_hook","")
+print("TITLE:", title); print("HOOK:", hook); print("SCENES:", len(scenes), "PART", part_no, "AGLA PART:", has_next)
 W, H = 1080, 1920
-bg = Image.new("RGB", (W, H), (8, 8, 12))
-d = ImageDraw.Draw(bg)
-d.rectangle([28, 28, W-28, H-28], outline=(212, 175, 55), width=6)
-d.rectangle([48, 48, W-48, H-48], outline=(120, 95, 25), width=2)
-
 def font(size):
-    for p in ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-              "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"]:
-        if os.path.exists(p):
-            try:
-                return ImageFont.truetype(p, size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
-
-def center(y, txt, f, fill):
-    box = d.textbbox((0, 0), txt, font=f)
-    d.text(((W-(box[2]-box[0]))/2, y), txt, font=f, fill=fill)
-
-def wrap(txt, f, maxw):
+    return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size)
+def wrap(d, txt, f, maxw):
     lines, line = [], ""
     for w in txt.split():
-        t = (line + " " + w).strip()
-        if d.textbbox((0, 0), t, font=f)[2] <= maxw:
-            line = t
-        else:
-            lines.append(line); line = w
-    if line:
-        lines.append(line)
+        t=(line+" "+w).strip()
+        if d.textbbox((0,0),t,font=f)[2]<=maxw: line=t
+        else: lines.append(line); line=w
+    if line: lines.append(line)
     return lines
-
-center(95, "MYSTERY FACT", font(72), (212, 175, 55))
-y = 210
-for line in wrap(title, font(54), 920):
-    center(y, line, font(54), (255, 255, 255)); y += 68
-bg.paste(photo, (80, 400))
-d.rectangle([80, 400, 1000, 1320], outline=(212, 175, 55), width=5)
-y = 1370
-for line in wrap(fact, font(42), 920)[:7]:
-    center(y, line, font(42), (235, 235, 235)); y += 56
-bg.save("frame.png")
-print("frame.png ban gaya")
-
-# ---------- Voice ----------
+def center(d,y,txt,f,fill):
+    box=d.textbbox((0,0),txt,font=f)
+    d.text(((W-(box[2]-box[0]))/2+3,y+3),txt,font=f,fill=(0,0,0))
+    d.text(((W-(box[2]-box[0]))/2,y),txt,font=f,fill=fill)
+for idx,sc in enumerate(scenes):
+    url="https://image.pollinations.ai/prompt/"+urllib.parse.quote(sc.get("image_prompt","mysterious place")+", photorealistic, real photo, cinematic, dramatic light, vertical")+f"?width=1080&height=1920&model=flux&nologo=true&seed={idx*7+3}"
+    print("Photo",idx+1,"ban rahi hai...")
+    for tn in range(3):
+        try:
+            ir=requests.get(url,timeout=180); ir.raise_for_status(); break
+        except Exception as e:
+            print("photo fail",e); time.sleep(10)
+    photo=Image.open(io.BytesIO(ir.content)).convert("RGB")
+    photo=photo.crop((0,0,photo.width,int(photo.height*0.92)))
+    scale=max(W/photo.width,H/photo.height)
+    photo=photo.resize((int(photo.width*scale)+1,int(photo.height*scale)+1))
+    x=(photo.width-W)//2; y0=(photo.height-H)//2
+    bg=photo.crop((x,y0,x+W,y0+H))
+    shade=Image.new("L",(1,H))
+    for i in range(H):
+        top=max(0,200-i//3) if i<700 else 0
+        bot=max(0,(i-1150)//3) if i>1150 else 0
+        shade.putpixel((0,i),min(215,max(top,bot)))
+    bg=Image.composite(Image.new("RGB",(W,H),(0,0,0)),bg,shade.resize((W,H)))
+    d=ImageDraw.Draw(bg)
+    center(d,70,"MYSTERY FACT",font(58),(255,200,40))
+    yy=155
+    for line in wrap(d,title,font(64),950)[:2]:
+        center(d,yy,line,font(64),(255,255,255)); yy+=78
+    if idx==0:
+        yy=620
+        for line in wrap(d,hook.upper(),font(84),940)[:4]:
+            center(d,yy,line,font(84),(255,220,60)); yy+=100
+    center(d,1780,f"PART {part_no}",font(52),(255,200,40))
+    if idx==len(scenes)-1 and has_next and next_hook:
+        yy=620
+        for line in wrap(d,("PART "+str(part_no+1)+" JALD AA RAHA HAI").upper(),font(72),940)[:3]:
+            center(d,yy,line,font(72),(255,220,60)); yy+=92
+    bg.save(f"frame{idx}.png")
+word_times = []
 async def make_voice():
     import edge_tts
-    await edge_tts.Communicate(fact, "hi-IN-SwaraNeural", pitch="-10Hz").save("voice.mp3")
-asyncio.run(make_voice())
-print("voice ban gayi")
-
-# ---------- Reel ----------
-subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", "frame.png", "-i", "voice.mp3",
-                "-c:v", "libx264", "-tune", "stillimage", "-c:a", "aac", "-b:a", "192k",
-                "-pix_fmt", "yuv420p", "-shortest", "reel.mp4"], check=True)
+    comm = edge_tts.Communicate(fact, "hi-IN-SwaraNeural", pitch="-18Hz", rate="+3%")
+    with open("voice.mp3","wb") as f:
+        async for chunk in comm.stream():
+            if chunk["type"] == "audio":
+                f.write(chunk["data"])
+            elif chunk["type"] == "WordBoundary":
+                word_times.append((chunk["offset"]/10000000, chunk["duration"]/10000000, chunk["text"]))
+asyncio.run(make_voice()); print("ladki ki gehri aawaz ban gayi, shabd mile:", len(word_times))
+dur=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0","voice.mp3"]))
+total=max(1,len(fact.split())); starts=[]; t=0.0
+for sc in scenes:
+    starts.append(t); t+=dur*len(sc["text"].split())/total
+def ts(v): return f"{int(v//3600)}:{int(v%3600//60):02d}:{v%60:05.2f}"
+ass="[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\nStyle: S,DejaVu Sans,66,&H00FFFFFF,&H00000000,&H96000000,1,4,2,2,60,60,300\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+if word_times:
+    for i in range(0, len(word_times), 3):
+        grp = word_times[i:i+3]
+        st = grp[0][0]; en = grp[-1][0] + grp[-1][1] + 0.15
+        txt = " ".join(g[2] for g in grp)
+        ass += f"Dialogue: 0,{ts(st)},{ts(en)},S,,0,0,0,,{txt}\n"
+else:
+    words = fact.split(); chunks = [" ".join(words[i:i+3]) for i in range(0,len(words),3)]
+    per = dur/max(1,len(chunks))
+    for i,c in enumerate(chunks):
+        ass += f"Dialogue: 0,{ts(i*per)},{ts((i+1)*per)},S,,0,0,0,,{c}\n"
+open("subs.ass","w",encoding="utf-8").write(ass)
+inputs=[]; filters=[]
+for i in range(len(scenes)):
+    seg=(starts[i+1] if i+1<len(scenes) else dur)-starts[i]
+    inputs+=["-loop","1","-t",str(seg+0.5),"-i",f"frame{i}.png"]
+    filters.append(f"[{i}:v]scale=1620:2880,zoompan=z='min(1+0.0012*on,1.28)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={int(seg*30)+15}:s=1080x1920:fps=30,trim=duration={seg},setpts=PTS-STARTPTS[v{i}]")
+filters.append("".join(f"[v{i}]" for i in range(len(scenes)))+f"concat=n={len(scenes)}:v=1:a=0,ass=subs.ass[vout]")
+subprocess.run(["ffmpeg","-y"]+inputs+["-i","voice.mp3","-filter_complex",";".join(filters),"-map","[vout]","-map",f"{len(scenes)}:a","-c:v","libx264","-preset","medium","-c:a","aac","-b:a","192k","-pix_fmt","yuv420p","-shortest","reel.mp4"],check=True)
 print("reel.mp4 ban gaya")
-
 with open("caption.txt", "w", encoding="utf-8") as f:
     f.write(data.get("caption", title))
 
-drive_append(svc, "ho_gaya_topics.txt", done_id, done_text, final_topic)
+drive_write(svc, "series.txt", series_id, json.dumps({"topic": final_topic, "part": part_no, "has_next": has_next, "covered": (covered+" "+data.get("covered",""))[-1500:]}, ensure_ascii=False))
+if not has_next:
+    drive_append(svc, "ho_gaya_topics.txt", done_id, done_text, final_topic)
 print("HO GAYA")
