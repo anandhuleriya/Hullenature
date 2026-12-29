@@ -1,4 +1,4 @@
-print("VERSION 10 PHOTO FIX")
+print("VERSION 21 ARCHIVE VIDEO")
 import os, json, io, re, subprocess, urllib.parse, asyncio, time
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -69,22 +69,84 @@ def drive_write(svc, name, fid, text):
         print("DRIVE WRITE ERROR:", e)
 def wiki_search(q):
     out = ""
-    for lang in ["hi", "en"]:
-        try:
-            r = requests.get(f"https://{lang}.wikipedia.org/w/api.php", params={"action":"query","list":"search","srsearch":q,"format":"json","srlimit":2}, timeout=20, headers={"User-Agent":"mystery-reel/1.0"})
-            hits = r.json().get("query",{}).get("search",[])
-            for h in hits:
-                r2 = requests.get(f"https://{lang}.wikipedia.org/w/api.php", params={"action":"query","prop":"extracts","explaintext":1,"titles":h["title"],"format":"json"}, timeout=20, headers={"User-Agent":"mystery-reel/1.0"})
-                pages = r2.json().get("query",{}).get("pages",{})
-                for pg in pages.values():
-                    out += pg.get("extract","")[:3500] + "\n"
-            if len(out) > 800: break
-        except Exception as e:
-            print("SEARCH ERROR", lang, e)
+    try:
+        r = requests.get("https://en.wikipedia.org/w/api.php", params={"action":"query","list":"search","srsearch":q,"format":"json","srlimit":3}, timeout=20, headers={"User-Agent":"mystery-reel/1.0"})
+        qwords = [w.lower() for w in q.split() if len(w) > 3]
+        for h in r.json().get("query",{}).get("search",[]):
+            if qwords and not any(w in h["title"].lower() for w in qwords):
+                print("search page chhoda (topic se mel nahi):", h["title"]); continue
+            r2 = requests.get("https://en.wikipedia.org/w/api.php", params={"action":"query","prop":"extracts","explaintext":1,"titles":h["title"],"format":"json"}, timeout=20, headers={"User-Agent":"mystery-reel/1.0"})
+            for pg in r2.json().get("query",{}).get("pages",{}).values():
+                out += pg.get("extract","")[:4000] + "\n"
+            if out: break
+    except Exception as e:
+        print("SEARCH ERROR", e)
     print("SEARCH se mila:", len(out), "akshar")
     return out[:7000]
+def drive_find(svc, name, parent):
+    if not svc: return None
+    try:
+        q = f"name='{name}' and '{parent}' in parents and trashed=false"
+        files = svc.files().list(q=q, fields="files(id,name,mimeType)").execute().get("files", [])
+        return files[0]["id"] if files else None
+    except Exception as e:
+        print("DRIVE FIND ERROR", e); return None
+def drive_folder(svc, name, parent):
+    fid = drive_find(svc, name, parent)
+    if fid: return fid
+    try:
+        f = svc.files().create(body={"name": name, "mimeType": "application/vnd.google-apps.folder", "parents": [parent]}, fields="id").execute()
+        print("folder banaya:", name); return f["id"]
+    except Exception as e:
+        print("FOLDER ERROR", e); return None
+def drive_create_file(svc, name, parent, text):
+    if drive_find(svc, name, parent): return
+    try:
+        from googleapiclient.http import MediaIoBaseUpload
+        svc.files().create(body={"name": name, "parents": [parent]}, media_body=MediaIoBaseUpload(io.BytesIO(text.encode()), mimetype="text/plain")).execute()
+        print("file banayi:", name)
+    except Exception as e:
+        print("FILE ERROR", e)
+def drive_move(svc, name, from_parent, to_parent):
+    fid = drive_find(svc, name, from_parent)
+    if not fid or not to_parent: return
+    try:
+        svc.files().update(fileId=fid, addParents=to_parent, removeParents=from_parent).execute()
+        print(name, "ho_gaya me move ho gayi")
+    except Exception as e:
+        print("MOVE ERROR", e)
+def trending_topics():
+    out = []
+    try:
+        r = requests.get("https://trends.google.com/trending/rss?geo=IN", timeout=20, headers={"User-Agent":"Mozilla/5.0"})
+        out = re.findall(r"<title>([^<]+)</title>", r.text)[1:11]
+    except Exception as e:
+        print("TRENDING ERROR", e)
+    print("TRENDING mile:", out[:5])
+    return out
+def drive_list(svc, parent):
+    if not svc or not parent: return []
+    try:
+        q = f"'{parent}' in parents and trashed=false"
+        return svc.files().list(q=q, fields="files(id,name,mimeType)", orderBy="name").execute().get("files", [])
+    except Exception as e:
+        print("LIST ERROR", e); return []
+def drive_read_id(svc, fid):
+    try:
+        from googleapiclient.http import MediaIoBaseDownload
+        buf = io.BytesIO(); dl = MediaIoBaseDownload(buf, svc.files().get_media(fileId=fid))
+        done = False
+        while not done: _, done = dl.next_chunk()
+        return buf.getvalue().decode("utf-8","ignore")
+    except Exception as e:
+        print("READ ID ERROR", e); return ""
 svc = drive_service()
-topics_text, _ = drive_read(svc, "topics.txt")
+topics_text, topics_id = drive_read(svc, "topics.txt")
+for tr in trending_topics():
+    if tr.strip() and tr.strip().lower() not in topics_text.lower():
+        topics_text = topics_text.rstrip() + "\n" + tr.strip() + "\n"
+        print("trending topic joda:", tr)
+drive_write(svc, "topics.txt", topics_id, topics_text)
 done_text, done_id = drive_read(svc, "ho_gaya_topics.txt")
 done = {x.strip().lower() for x in done_text.splitlines() if x.strip()}
 topics = [x.strip() for x in topics_text.splitlines() if x.strip() and x.strip().lower() not in done]
@@ -100,6 +162,29 @@ if st.get("topic") and st.get("has_next"):
     topic = st["topic"]; part_no = int(st.get("part",1))+1; covered = st.get("covered","")
     print("SERIES chal rahi hai, PART", part_no, topic)
 print("PART NO:", part_no)
+manual_outline = ""
+try:
+    topics_folder_id = drive_folder(svc, "topics", DRIVE_FOLDER_ID)
+    ongoing_folder_id = drive_folder(svc, "ongoing", DRIVE_FOLDER_ID)
+    # ongoing me pehle se koi topic folder hai to wahi chalega
+    manual_folders = [f for f in drive_list(svc, ongoing_folder_id) if f["mimeType"].endswith("folder")]
+    if not manual_folders:
+        manual_folders = [f for f in drive_list(svc, topics_folder_id) if f["mimeType"].endswith("folder")]
+        if manual_folders:
+            drive_move(svc, manual_folders[0]["name"], topics_folder_id, ongoing_folder_id)
+            print(manual_folders[0]["name"], "topics se ongoing me gaya (tumhara dala folder)")
+    if manual_folders:
+        mf = manual_folders[0]
+        part_files = [f for f in drive_list(svc, mf["id"]) if f["name"].lower().startswith("part")]
+        part_files.sort(key=lambda x: x["name"].lower())
+        if part_files:
+            topic = mf["name"]
+            digits = "".join(c for c in part_files[0]["name"] if c.isdigit())
+            part_no = int(digits) if digits else 1
+            manual_outline = drive_read_id(svc, part_files[0]["id"])
+            print("TUMHARI FILE mili:", topic, part_files[0]["name"], len(manual_outline), "akshar")
+except Exception as e:
+    print("MANUAL FOLDER ERROR", e)
 search_text = wiki_search(topic) if topic else ""
 
 # ---------- Gemini ----------
@@ -107,13 +192,17 @@ prompt = f"""Tum ek Hindi mystery facts reel writer ho.
 Topic: {topic if topic else "khud ek naya mystery topic chuno, space, samundar, purani jagah, ajeeb janwar ya insaan ke shareer se"}
 Ye is topic ka PART {part_no} hai.
 Pichle part me ye bataya ja chuka hai, ye mat dohrana: {covered if covered else "kuch nahi, ye pehla part hai"}
+{("Tumne is part ke liye ye likh ke diya hai, script isi par banao: " + manual_outline) if manual_outline else ""}
 Neeche search se mili asli jaankari hai, script isi par based rakho, isse bahar ki baat mat banao:
 {search_text if search_text else "(search me kuch nahi mila, apni pakki jaankari use karo)"}
 Sirf JSON do, aur kuch nahi. Format:
-{{"topic":"topic ka naam","title":"chhota title max 6 shabd Hinglish Roman me","hook":"pehli 3 second wali hook line 8-10 shabd Hinglish Roman me","scenes":[{{"text":"28-32 shabd Hinglish Roman me","image_prompt":"realistic photo description in English, no text"}},{{"text":"dusra hissa","image_prompt":"..."}},{{"text":"teesra hissa","image_prompt":"..."}},{{"text":"chautha hissa","image_prompt":"..."}},{{"text":"aakhri hissa","image_prompt":"..."}}],"has_next":true,"next_hook":"agar detail bachi hai to Part {part_no+1} ke liye hook line, warna khali","covered":"is part me jo bataya uska 2 line summary","caption":"Hindi caption hashtags ke sath"}}
-Total 5 scenes, kul 140-160 shabd, takreeban 1 minute. Pehla scene hook se shuru ho.
+{{"topic":"topic ka naam","title":"chhota title max 6 shabd Hinglish Roman me","hook":"pehli 3 second wali hook line 8-10 shabd Hinglish Roman me","scenes":[{{"text":"24-26 shabd Hinglish Roman me","image_prompt":"realistic photo description in English, no text"}},{{"text":"dusra hissa","image_prompt":"..."}},{{"text":"teesra hissa","image_prompt":"..."}},{{"text":"chautha hissa","image_prompt":"..."}},{{"text":"aakhri hissa","image_prompt":"..."}}],"has_next":true,"next_hook":"agar detail bachi hai to Part {part_no+1} ke liye hook line, warna khali","covered":"is part me jo bataya uska 2 line summary","outlines":["Part 1 me kya hai","Part 2 me kya hoga","Part 3 me kya hoga"],"caption":"Hindi caption hashtags ke sath"}}
+Total 5 scenes, kul 120-130 shabd, 1 minute se zyada bilkul nahi. Pehla scene hook se shuru ho.
 Agar is topic par aur detail bachi hai jo is 1 minute me nahi aayi, to has_next true rakho aur aakhri scene ke aakhir me next_hook wali baat bolkar khatam karo, jaise: lekin asli rahasya to Part {part_no+1} me khulega.
 Agar sab khatam ho gaya to has_next false aur aakhri scene me poora jawab dekar khatam karo.
+Har scene me ek pakki baat ho, naam, saal ya number ke sath. Filler bilkul mat likho, jaise "doston aaj hum baat karenge", "dimaag hil jayega", "video ko ant tak dekhein", "asli data alag hai". Sirf topic ki baat karo, dusre kisi insaan ya dusre topic par mat jao. Search wali jaankari topic se mel na khaye to use chhod do.
+outlines me saare part ki list do, jitne part is topic par ban sakte hain, har ek me 1 line ki kya bataya jayega. Part 1 wala pehla hoga.
+Agar baat shareer ke andar ki hai, jaise janwar ya insaan ke body parts, to image_prompt me "anatomy diagram, cross section, inside view, medical illustration" likho taaki andar ki photo bane, bahar ki nahi.
 Jhoothi baat mat banao."""
 text = ""
 last_error = ""
@@ -168,39 +257,95 @@ def center(d,y,txt,f,fill):
     box=d.textbbox((0,0),txt,font=f)
     d.text(((W-(box[2]-box[0]))/2+3,y+3),txt,font=f,fill=(0,0,0))
     d.text(((W-(box[2]-box[0]))/2,y),txt,font=f,fill=fill)
-def get_photo(prompt_text, seed):
-    q = urllib.parse.quote(prompt_text + ", photorealistic, cinematic, dramatic light, vertical")
-    urls = [
-        f"https://image.pollinations.ai/prompt/{q}?width=720&height=1280&model=turbo&nologo=true&seed={seed}",
-        f"https://image.pollinations.ai/prompt/{q}?width=720&height=1280&nologo=true&seed={seed}",
-    ]
-    for url in urls:
-        try:
-            r = requests.get(url, timeout=120)
-            print("photo try", r.status_code, url[:60])
-            if r.status_code == 200 and len(r.content) > 20000:
-                return Image.open(io.BytesIO(r.content)).convert("RGB")
-        except Exception as e:
-            print("photo fail", e)
-        time.sleep(5)
-    # free asli photo search
+def commons_photo(words):
     try:
-        words = " ".join(prompt_text.split()[:4])
-        r = requests.get("https://api.openverse.org/v1/images/", params={"q": words, "page_size": 5, "license_type": "all"}, timeout=30)
+        r = requests.get("https://commons.wikimedia.org/w/api.php", params={"action":"query","generator":"search","gsrsearch":words+" filetype:bitmap","gsrnamespace":6,"gsrlimit":10,"prop":"imageinfo","iiprop":"url|size|mime","iiurlwidth":900,"format":"json"}, timeout=30, headers={"User-Agent":"mystery-reel/1.0"})
+        cands = []
+        for pg in r.json().get("query",{}).get("pages",{}).values():
+            ii = (pg.get("imageinfo") or [{}])[0]
+            if ii.get("mime") not in ("image/jpeg","image/png"): continue
+            w,h = ii.get("width",0), ii.get("height",0)
+            if w < 600 or h < 600: continue
+            cands.append((h/max(1,w), ii.get("thumburl") or ii.get("url")))
+        cands.sort(reverse=True)
+        for _, url in cands[:4]:
+            try:
+                ir = requests.get(url, timeout=60, headers={"User-Agent":"mystery-reel/1.0"})
+                if ir.status_code == 200 and len(ir.content) > 30000:
+                    print("asli photo Commons se:", words)
+                    return Image.open(io.BytesIO(ir.content)).convert("RGB")
+            except Exception: pass
+    except Exception as e:
+        print("commons fail", e)
+    return None
+def commons_video(words, idx):
+    try:
+        r = requests.get("https://commons.wikimedia.org/w/api.php", params={"action":"query","generator":"search","gsrsearch":words+" filetype:video","gsrnamespace":6,"gsrlimit":8,"prop":"imageinfo","iiprop":"url|size|mime","format":"json"}, timeout=30, headers={"User-Agent":"mystery-reel/1.0"})
+        for pg in r.json().get("query",{}).get("pages",{}).values():
+            ii = (pg.get("imageinfo") or [{}])[0]
+            if ii.get("mime") not in ("video/mp4","video/webm"): continue
+            if ii.get("size",0) > 60000000: continue
+            ir = requests.get(ii["url"], timeout=120, headers={"User-Agent":"mystery-reel/1.0"})
+            if ir.status_code == 200 and len(ir.content) > 100000:
+                path = f"clip{idx}.mp4" if ii["mime"]=="video/mp4" else f"clip{idx}.webm"
+                open(path,"wb").write(ir.content)
+                print("asli video mila:", words, path)
+                return path
+    except Exception as e:
+        print("video fail", e)
+    return None
+def archive_video(words, idx):
+    try:
+        r = requests.get("https://archive.org/advancedsearch.php", params={"q": words+" AND mediatype:movies","fl[]":"identifier","rows":5,"output":"json"}, timeout=30)
+        for doc in r.json().get("response",{}).get("docs",[]):
+            ident = doc.get("identifier")
+            m = requests.get(f"https://archive.org/metadata/{ident}", timeout=30).json()
+            for f in m.get("files",[]):
+                name = f.get("name","")
+                if name.lower().endswith(".mp4") and int(f.get("size",0) or 0) < 50000000:
+                    ir = requests.get(f"https://archive.org/download/{ident}/{name}", timeout=120)
+                    if ir.status_code == 200 and len(ir.content) > 100000:
+                        path = f"clip{idx}.mp4"; open(path,"wb").write(ir.content)
+                        print("asli video Archive se:", words)
+                        return path
+    except Exception as e:
+        print("archive fail", e)
+    return None
+def get_photo(prompt_text, seed):
+    words = (topic + " " + " ".join(prompt_text.split()[:3])).strip()
+    photo = commons_photo(words)
+    if photo: return photo
+    if topic:
+        photo = commons_photo(topic)
+        if photo: return photo
+    try:
+        r = requests.get("https://api.openverse.org/v1/images/", params={"q": words, "page_size": 5}, timeout=30)
         for item in r.json().get("results", []):
             try:
                 ir = requests.get(item["url"], timeout=60)
-                if ir.status_code == 200 and len(ir.content) > 20000:
-                    print("asli photo mili:", words)
+                if ir.status_code == 200 and len(ir.content) > 30000:
+                    print("asli photo Openverse se:", words)
                     return Image.open(io.BytesIO(ir.content)).convert("RGB")
-            except Exception:
-                pass
+            except Exception: pass
     except Exception as e:
         print("openverse fail", e)
+    q = urllib.parse.quote(prompt_text + ", photorealistic, cinematic, dramatic light, vertical")
+    try:
+        r = requests.get(f"https://image.pollinations.ai/prompt/{q}?width=720&height=1280&model=turbo&nologo=true&seed={seed}", timeout=120)
+        print("AI photo try", r.status_code)
+        if r.status_code == 200 and len(r.content) > 20000:
+            return Image.open(io.BytesIO(r.content)).convert("RGB")
+    except Exception as e:
+        print("AI photo fail", e)
     return None
 last_photo = None
+scene_media = []
 for idx,sc in enumerate(scenes):
-    print("Photo",idx+1,"ban rahi hai...")
+    print("Photo/Video",idx+1,"dhund raha hu...")
+    clip = commons_video((topic + " " + " ".join(sc.get("image_prompt","").split()[:3])).strip(), idx)
+    if not clip:
+        clip = archive_video(topic, idx)
+    scene_media.append(clip)
     photo = get_photo(sc.get("image_prompt","mysterious place"), idx*7+3)
     if photo is None:
         photo = last_photo.copy() if last_photo else Image.new("RGB",(720,1280),(15,15,35))
@@ -217,25 +362,11 @@ for idx,sc in enumerate(scenes):
         bot=max(0,(i-1150)//3) if i>1150 else 0
         shade.putpixel((0,i),min(215,max(top,bot)))
     bg=Image.composite(Image.new("RGB",(W,H),(0,0,0)),bg,shade.resize((W,H)))
-    d=ImageDraw.Draw(bg)
-    center(d,70,"MYSTERY FACT",font(58),(255,200,40))
-    yy=155
-    for line in wrap(d,title,font(64),950)[:2]:
-        center(d,yy,line,font(64),(255,255,255)); yy+=78
-    if idx==0:
-        yy=620
-        for line in wrap(d,hook.upper(),font(84),940)[:4]:
-            center(d,yy,line,font(84),(255,220,60)); yy+=100
-    center(d,1780,f"PART {part_no}",font(52),(255,200,40))
-    if idx==len(scenes)-1 and has_next and next_hook:
-        yy=620
-        for line in wrap(d,("PART "+str(part_no+1)+" JALD AA RAHA HAI").upper(),font(72),940)[:3]:
-            center(d,yy,line,font(72),(255,220,60)); yy+=92
     bg.save(f"frame{idx}.png")
 word_times = []
 async def make_voice():
     import edge_tts
-    comm = edge_tts.Communicate(fact, "hi-IN-SwaraNeural", pitch="-18Hz", rate="+3%")
+    comm = edge_tts.Communicate(fact, "en-IN-NeerjaNeural", pitch="-10Hz", rate="+8%")
     with open("voice.mp3","wb") as f:
         async for chunk in comm.stream():
             if chunk["type"] == "audio":
@@ -248,7 +379,12 @@ total=max(1,len(fact.split())); starts=[]; t=0.0
 for sc in scenes:
     starts.append(t); t+=dur*len(sc["text"].split())/total
 def ts(v): return f"{int(v//3600)}:{int(v%3600//60):02d}:{v%60:05.2f}"
-ass="[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\nStyle: S,DejaVu Sans,66,&H00FFFFFF,&H00000000,&H96000000,1,4,2,2,60,60,300\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+ass="[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\nStyle: P,DejaVu Sans,40,&H0000D7FF,&H00000000,&H96000000,1,3,1,9,40,40,60\nStyle: T,DejaVu Sans,46,&H00FFFFFF,&H00000000,&H96000000,1,4,2,8,60,60,70\nStyle: H,DejaVu Sans,62,&H0000DCFF,&H00000000,&H96000000,1,5,2,5,70,70,0\nStyle: S,DejaVu Sans,56,&H00FFFFFF,&H00000000,&H96000000,1,4,2,2,90,150,380\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+ass += f"Dialogue: 1,{ts(0)},{ts(dur)},P,,0,0,0,,PART {part_no}\n"
+ass += f"Dialogue: 1,{ts(0)},{ts(dur)},T,,0,0,0,,MYSTERY FACT\\N{title}\n"
+ass += f"Dialogue: 1,{ts(0)},{ts(min(6,dur))},H,,0,0,0,,{hook.upper()}\n"
+if has_next:
+    ass += f"Dialogue: 1,{ts(max(0,dur-6))},{ts(dur)},H,,0,0,0,,PART {part_no+1} JALD AA RAHA HAI\n"
 if word_times:
     for i in range(0, len(word_times), 3):
         grp = word_times[i:i+3]
@@ -264,14 +400,39 @@ open("subs.ass","w",encoding="utf-8").write(ass)
 inputs=[]; filters=[]
 for i in range(len(scenes)):
     seg=(starts[i+1] if i+1<len(scenes) else dur)-starts[i]
-    inputs+=["-loop","1","-t",str(seg+0.5),"-i",f"frame{i}.png"]
-    filters.append(f"[{i}:v]scale=1620:2880,zoompan=z='min(1+0.0012*on,1.28)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={int(seg*30)+15}:s=1080x1920:fps=30,trim=duration={seg},setpts=PTS-STARTPTS[v{i}]")
+    if i < len(scene_media) and scene_media[i]:
+        inputs+=["-stream_loop","-1","-t",str(seg+0.5),"-i",scene_media[i]]
+        filters.append(f"[{i}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,trim=duration={seg},setpts=PTS-STARTPTS[v{i}]")
+    else:
+        inputs+=["-loop","1","-t",str(seg+0.5),"-i",f"frame{i}.png"]
+        filters.append(f"[{i}:v]scale=1620:2880,zoompan=z='if(eq(mod({i},2),0),min(1+0.0007*on,1.14),max(1.14-0.0007*on,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={int(seg*30)+15}:s=1080x1920:fps=30,trim=duration={seg},setpts=PTS-STARTPTS[v{i}]")
 filters.append("".join(f"[v{i}]" for i in range(len(scenes)))+f"concat=n={len(scenes)}:v=1:a=0,ass=subs.ass[vout]")
 subprocess.run(["ffmpeg","-y"]+inputs+["-i","voice.mp3","-filter_complex",";".join(filters),"-map","[vout]","-map",f"{len(scenes)}:a","-c:v","libx264","-preset","medium","-c:a","aac","-b:a","192k","-pix_fmt","yuv420p","-shortest","reel.mp4"],check=True)
 print("reel.mp4 ban gaya")
 with open("caption.txt", "w", encoding="utf-8") as f:
     f.write(data.get("caption", title))
 
+# Drive me topic folder + part files + ho_gaya move
+try:
+    outlines = data.get("outlines") or []
+    topics_folder = drive_folder(svc, "topics", DRIVE_FOLDER_ID)
+    ongoing_folder = drive_folder(svc, "ongoing", DRIVE_FOLDER_ID)
+    if topics_folder and ongoing_folder and not drive_find(svc, final_topic, ongoing_folder):
+        drive_folder(svc, final_topic, topics_folder)
+        drive_move(svc, final_topic, topics_folder, ongoing_folder)
+        print(final_topic, "topics se ongoing me gaya")
+    topic_folder = drive_folder(svc, final_topic, ongoing_folder) if ongoing_folder else None
+    ho_folder = drive_folder(svc, "ho_gaya", DRIVE_FOLDER_ID)
+    ho_topic = drive_folder(svc, final_topic, ho_folder) if ho_folder else None
+    if outlines and topic_folder:
+        for i, ol in enumerate(outlines, 1):
+            drive_create_file(svc, f"part{i}.txt", topic_folder, str(ol))
+    if topic_folder and not drive_find(svc, f"part{part_no}.txt", topic_folder):
+        drive_create_file(svc, f"part{part_no}.txt", topic_folder, data.get("covered",""))
+    if topic_folder and ho_topic:
+        drive_move(svc, f"part{part_no}.txt", topic_folder, ho_topic)
+except Exception as e:
+    print("FOLDER STRUCTURE ERROR", e)
 drive_write(svc, "series.txt", series_id, json.dumps({"topic": final_topic, "part": part_no, "has_next": has_next, "covered": (covered+" "+data.get("covered",""))[-1500:]}, ensure_ascii=False))
 if not has_next:
     drive_append(svc, "ho_gaya_topics.txt", done_id, done_text, final_topic)
