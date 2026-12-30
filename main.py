@@ -1,4 +1,4 @@
-print("VERSION 47 ASLI VIDEO WIKIMEDIA + ARCHIVE + AI PHOTO")
+print("VERSION 52 CHHOTI SCRIPT BHI CHALEGI + BLACK WHITE MANA")
 import os, json, io, re, subprocess, asyncio, time, base64, hashlib, random
 from datetime import datetime, timezone, timedelta
 import requests
@@ -134,9 +134,51 @@ def wiki_search(q):
 def heading(title):
     return "="*36 + "\n   " + title.upper() + "\n" + "="*36 + "\n"
 
+def tod_lines(lines):
+    if lines and len(lines) < 3:
+        return [s.strip() for s in re.split(r"(?<=[.?!])\s+", " ".join(lines)) if s.strip()]
+    return lines
+
+def script_theek(lines):
+    lines = tod_lines(lines)
+    return len(lines) >= 3 and len(" ".join(lines).split()) >= 20
+
+def parse_topics(text):
+    entries = []; current = None; script_part = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        m = re.match(r"SCRIPT::PART\s*(\d+)", line, re.I)
+        if m:
+            script_part = int(m.group(1))
+            if current is not None:
+                current["scripts"].setdefault(script_part, [])
+            continue
+        if not line:
+            script_part = None
+            continue
+        if script_part is not None and current is not None:
+            current["scripts"][script_part].append(line)
+        else:
+            current = {"topic": line, "scripts": {}}
+            entries.append(current)
+    return entries
+
+def format_topics(entries):
+    blocks = []
+    for e in entries:
+        block = e["topic"]
+        for p in sorted(e["scripts"]):
+            if e["scripts"][p]:
+                block += f"\n\n\nSCRIPT::PART {p}\n" + "\n".join(e["scripts"][p])
+        blocks.append(block)
+    return "\n\n\n".join(blocks) + ("\n" if blocks else "")
+
 done_topics = [x.strip() for x in ho_text.splitlines() if x.strip() and not x.startswith(("=","-")) and "Part poore" not in x and "Aakhri reel" not in x]
-topic_list = [x.strip() for x in topics_text.splitlines() if x.strip()]
-print("DRIVE topics.txt me mile topic:", topic_list)
+entries = parse_topics(topics_text)
+print("DRIVE topics.txt me mile topic:", [e["topic"] for e in entries])
+for e in entries:
+    for p, lines in e["scripts"].items():
+        print(" ", e["topic"], "PART", p, "script line:", len(tod_lines(lines)), "shabd:", len(" ".join(lines).split()), "theek hai:", script_theek(lines))
 
 state = {}
 for line in series_text.splitlines():
@@ -144,62 +186,106 @@ for line in series_text.splitlines():
         try: state = json.loads(line[7:])
         except Exception: state = {}
 
-topic = ""; part_no = 1; covered = ""; parts_done = []
+topic = ""; part_no = 1; covered = ""; parts_done = []; script_parts = {}
 if state.get("topic") and state.get("has_next"):
     topic = state["topic"]; part_no = int(state.get("part",1)) + 1
     covered = state.get("covered",""); parts_done = state.get("parts",[])
+    script_parts = state.get("script_parts", {})
     print("SERIES chal rahi hai, PART", part_no, topic)
 if part_no > 5:
-    topic = ""; part_no = 1; covered = ""; parts_done = []
+    topic = ""; part_no = 1; covered = ""; parts_done = []; script_parts = {}
 
-if not topic and len(topic_list) == 0:
+if not topic and len(entries) == 0:
     print("topics.txt khaali hai, naye topic dhund raha hu...")
     data_t = parse_json(gemini(f"""Sirf JSON do: {{"topics":["topic 1","topic 2"]}}
 15 naye mystery nature topic do, English me chhota naam. Sirf ajeeb janwar, samundar ki gehrai, jungle, pahad, gufa, jheel, registan, aasmaan, purani jagah.
 Film, cricket, politics, celebrity bilkul nahi.
 Ye topic pehle ho chuke hain, ye mat do: {done_topics}"""))
     for t in data_t.get("topics", []):
-        if t.strip() and t.strip() not in topic_list:
-            topic_list.append(t.strip())
-    write_file(TOPICS_F, "topics.txt", topics_fid, "\n\n\n".join(topic_list) + "\n")
-    print("Naye topic likh diye, kul:", len(topic_list))
+        if t.strip() and t.strip() not in [e["topic"] for e in entries]:
+            entries.append({"topic": t.strip(), "scripts": {}})
+    write_file(TOPICS_F, "topics.txt", topics_fid, format_topics(entries))
+    print("Naye topic likh diye, kul:", len(entries))
 
-if not topic:
-    topic = topic_list[0] if topic_list else ""
-    if topic:
-        print("DRIVE se pehla topic uthaya:", topic)
-        topic_list = topic_list[1:]
-        write_file(TOPICS_F, "topics.txt", topics_fid, "\n\n\n".join(topic_list) + "\n")
+if not topic and entries:
+    first = entries[0]
+    topic = first["topic"]
+    script_parts = {str(p): tod_lines(lines) for p, lines in first["scripts"].items() if script_theek(lines)}
+    for p, lines in first["scripts"].items():
+        if not script_theek(lines):
+            print(f"PART {p} ki script bahut chhoti hai ({len(tod_lines(lines))} line, {len(' '.join(lines).split())} shabd), use nahi manenge, khud bana raha hu")
+    print("DRIVE se pehla topic uthaya:", topic, "file wali script ke part:", sorted(script_parts.keys()))
+    entries = entries[1:]
+    write_file(TOPICS_F, "topics.txt", topics_fid, format_topics(entries))
 print("TOPIC:", topic, "PART NO:", part_no)
 
-search_text = wiki_search(topic) if topic else ""
-finish_line = "YE AAKHRI PART 5 HAI. Poori story yahi finish karo, poora jawab do, has_next false rakho." if part_no >= 5 else f"Story Part 5 me finish hogi. Is part ka jawab mat do, aakhir me aisa sawal chhodo ki log Part {part_no+1} mangein. has_next true rakho."
+file_lines = tod_lines(script_parts.get(str(part_no), []))
+use_file_script = script_theek(file_lines)
+if use_file_script:
+    print(f"FILE WALI SCRIPT CHALEGI, PART {part_no}, line:", len(file_lines), "shabd:", len(" ".join(file_lines).split()))
+else:
+    print("File wali script nahi mili ya bahut chhoti hai, Gemini khud banayega")
 
+search_text = "" if use_file_script else (wiki_search(topic) if topic else "")
+finish_line = "YE AAKHRI PART 5 HAI. Poori story yahi finish karo, poora jawab do, has_next false rakho." if part_no >= 5 else f"Story Part 5 me finish hogi. Is part ka jawab mat do, aakhir me aisa sawal chhodo ki log Part {part_no+1} mangein. has_next true rakho."
 scene_fmt = ",".join('{"text":"Hinglish me","text_hi":"Devanagari me","image_prompt":"deep detail English photo prompt","video_search":"2-3 English words","wiki_search":"asli English naam"}' for _ in range(7))
-prompt = f"""Tum ek Hindi mystery facts reel writer ho. text Hinglish Roman me, text_hi me wahi baat Devanagari Hindi me.
+
+if use_file_script:
+    numbered = "\n".join(f"{i}. {line}" for i, line in enumerate(file_lines, 1))
+    prompt = f"""Script pehle se likhi hui hai. Tumhe script BADALNI NAHI hai, ek shabd bhi nahi.
+Topic: {topic}, PART {part_no}
+Script ki {len(file_lines)} line ye hain:
+{numbered}
+Sirf JSON do:
+{{"topic":"{topic}","title":"4-6 shabd ka shocking title Hinglish me","scenes":[{scene_fmt}],"has_next":{str(part_no < 5).lower()},"covered":"is part ka 2 line summary","caption":"caption 5-7 hashtag ke sath"}}
+scenes kul {len(file_lines)} hon, har scene ki text me upar wali wahi line bilkul waise hi likho.
+text_hi me wahi line Devanagari Hindi me likho, number Hindi shabdon me, English shabd bhi Hindi me jaise वीडियो, कमेंट.
+VIDEO SEARCH: har scene ki video_search sirf 2-3 English shabd me, jo cheez dikhani hai wahi.
+wiki_search me us cheez ka asli English naam likho.
+IMAGE PROMPT: har scene ki image_prompt deep detail me English me 40-60 shabd ki likho.
+Photo realistic 3D lage: aage kya hai, beech me main cheez, peeche kya hai, roshni kaha se aa rahi hai, rang, mahaul.
+Camera neeche se ya side se dekh raha ho. Photo roshan ho, kaali bilkul na bane.
+Har scene ki photo bilkul alag ho. Photo me koi text, koi insaan ka chehra mat rakho."""
+else:
+    prompt = f"""Tum ek Hindi mystery facts reel writer ho. text Hinglish Roman me, text_hi me wahi baat Devanagari Hindi me.
 Topic: {topic}
 Ye PART {part_no} hai. {finish_line}
-Pichle part me bataya ja chuka hai, mat dohrana: {covered if covered else "kuch nahi"}
+Pichle part me bataya ja chuka hai, ye vishay dobara bilkul mat uthao: {covered if covered else "kuch nahi"}
 Search se mili asli jaankari, script isi par rakho:
 {search_text if search_text else "(search me kuch nahi mila, pakki jaankari use karo)"}
 Sirf JSON do:
 {{"topic":"topic ka naam","title":"4-6 shabd ka shocking title Hinglish me","scenes":[{scene_fmt}],"has_next":true,"covered":"is part ka 2 line summary","caption":"caption 5-7 hashtag ke sath"}}
-Kul 7 scenes. Pehla scene sirf 6-8 shabd ka SHOCKING SAWAL ho. Intro bilkul nahi, seedha sawal, naam ya number ke sath.
+Kul 7 scenes. Pehla scene sirf 6-8 shabd ka SHOCKING SAWAL ya SHOCKING NUMBER ho. Intro bilkul nahi.
 Baaki 6 scene 8-9 shabd ke hon. Kul 55-65 shabd, isse zyada bilkul nahi.
+SABSE ZAROORI: poori reel EK HI KAHANI ho. Har line pichli line se judi ho.
+Alag alag fact ki list bilkul mat banao.
+Agar ye Part 1 nahi hai to pehle scene me pichle part ke aakhri sawal ka jawab do, fir kahani aage badhao.
+Har number ke saath unit aur matlab zaroor do.
+Mushkil English shabd aaye to usi line me asaan matlab do.
+Shabd sahi likho: do sau, paintis, suraj ki kirnein. Doshau, paitis jaisi galti bilkul nahi.
 Poori baat ek saans me bolne jaisi likho. Beech me ... bilkul mat lagao.
-Har scene me ek pakki baat, naam saal ya number ke sath. Filler bilkul nahi.
-Aakhri scene jawab mat do. Aisa suspense sawal chhodo ki log Part {part_no+1} mangein, aur aakhir me bolo: Part {part_no+1} ke liye comment karo.
+Aakhri scene me kahani se nikla hua suspense sawal chhodo.
+Aakhir me bolo: Part {part_no+1} ke liye comment karo.
 text_hi me number Hindi shabdon me, English shabd bhi Hindi me jaise वीडियो, कमेंट.
-VIDEO SEARCH: har scene ki video_search sirf 2-3 English shabd me likho, jo cheez dikhani hai wahi. Jaise deep ocean dark, foggy forest, glowing jellyfish.
+VIDEO SEARCH: har scene ki video_search sirf 2-3 English shabd me likho, jo cheez dikhani hai wahi.
 rahasya, ajeeb, darawna jaise shabd mat likho, unpar video nahi milti.
-wiki_search me us cheez ka asli English naam likho, jaise anglerfish, Mariana Trench, bioluminescence.
-IMAGE PROMPT: har scene ki image_prompt deep detail me English me 40-60 shabd ki likho. Jagah, aage peeche kya hai, roshni, rang, mahaul, camera kaha se dekh raha hai, sab ho.
-Photo roshan aur saaf ho, andhera mahaul ho to bhi beech me tez roshni zaroor ho, photo kaali bilkul na bane.
+wiki_search me us cheez ka asli English naam likho.
+IMAGE PROMPT: har scene ki image_prompt deep detail me English me 40-60 shabd ki likho.
+Photo realistic 3D lage: aage kya hai, beech me main cheez, peeche kya hai, roshni kaha se aa rahi hai, rang, mahaul.
+Camera neeche se ya side se dekh raha ho. Photo roshan ho, kaali bilkul na bane.
 Har scene ki photo bilkul alag ho. Photo me koi text, koi insaan ka chehra mat rakho.
 Jhoothi baat mat banao."""
+
 data = parse_json(gemini(prompt))
 title = data.get("title", "Mystery Fact")
 scenes = [x for x in data.get("scenes", []) if x.get("text")][:7]
+if use_file_script:
+    while len(scenes) < len(file_lines):
+        scenes.append({"text": file_lines[len(scenes)], "text_hi": file_lines[len(scenes)],
+                       "image_prompt": topic, "video_search": "old village forest", "wiki_search": topic})
+    scenes = scenes[:len(file_lines)]
+    for i, sc in enumerate(scenes):
+        sc["text"] = file_lines[i]
 for sc in scenes:
     sc["text"] = sc["text"].replace("...", " ").replace("..", " ")
     sc["text_hi"] = (sc.get("text_hi") or sc["text"]).replace("...", " ").replace("..", " ")
@@ -210,10 +296,9 @@ print("KUL SHABD:", len(fact.split()))
 for i, sc in enumerate(scenes, 1):
     print(f"SCENE {i} VIDEO SEARCH:", sc.get("video_search",""), "| WIKI:", sc.get("wiki_search",""))
 final_topic = topic or data.get("topic") or title
-has_next = bool(data.get("has_next")) and part_no < 5
+has_next = (part_no < 5) if use_file_script else (bool(data.get("has_next")) and part_no < 5)
 print("TITLE:", title, "SCENES:", len(scenes), "PART", part_no, "AGLA:", has_next)
 
-# ---- voice pehle, taaki har scene ka time pata chale ----
 word_times = []
 async def make_voice():
     import edge_tts
@@ -245,11 +330,36 @@ used_urls = set(); used_hashes = set()
 def brightness(img):
     small = img.convert("L").resize((32,32))
     return sum(small.getdata()) / (32*32)
+def rang_score(img):
+    small = img.convert("RGB").resize((32,32))
+    kul = 0
+    for r, g, b in small.getdata():
+        kul += max(r,g,b) - min(r,g,b)
+    return kul / (32*32)
 def fresh(img):
     if img is None: return None
+    rang = rang_score(img)
+    print("photo ka rang:", round(rang))
+    if rang < 14:
+        print("photo black and white hai, nahi lagayenge")
+        return None
     h = hashlib.md5(img.convert("L").resize((16,16)).tobytes()).hexdigest()
     if h in used_hashes: return None
     used_hashes.add(h); return img
+
+def video_roshni(path):
+    try:
+        vals = []; rang_vals = []
+        for sec in ["0.5", "2", "4"]:
+            subprocess.run(["ffmpeg","-y","-ss",sec,"-i",path,"-frames:v","1","check.jpg"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if os.path.exists("check.jpg"):
+                frame = Image.open("check.jpg").convert("RGB")
+                vals.append(brightness(frame))
+                rang_vals.append(rang_score(frame))
+        return (max(vals) if vals else 0), (max(rang_vals) if rang_vals else 0)
+    except Exception:
+        return 0, 0
 
 def download(url, path, max_mb=45):
     if not url or url in used_urls: return False
@@ -265,9 +375,17 @@ def download(url, path, max_mb=45):
                     f.write(chunk)
         if os.path.getsize(path) < 50000: return False
         d = float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",path]))
-        print("video mili, second:", round(d,1), "MB:", round(os.path.getsize(path)/1000000,1))
         if d < 2: return False
-        used_urls.add(url); return True
+        roshni, rang = video_roshni(path)
+        print("video mili, second:", round(d,1), "MB:", round(os.path.getsize(path)/1000000,1), "roshni:", round(roshni), "rang:", round(rang))
+        used_urls.add(url)
+        if roshni < 38:
+            print("video andheri hai, nahi lagayenge, dusri dhund raha hu")
+            return False
+        if rang < 14:
+            print("video black and white hai, nahi lagayenge, dusri dhund raha hu")
+            return False
+        return True
     except Exception as e:
         print("download fail", e); return False
 
@@ -325,15 +443,17 @@ def archive_video(words, path):
     except Exception as e: print("archive fail", e)
     return False
 
-PHOTO_STYLE = (", cinematic 3D render, ultra detailed, deep depth, bright glowing light in center, "
-               "well lit, dramatic fog, rich vivid colors, sharp focus, movie still, vertical portrait, "
-               "no text, no watermark, no human face, not dark, not black")
+PHOTO_STYLE = (", photorealistic 3D render, octane render, ultra detailed textures, deep depth of field, "
+               "foreground and background layers, volumetric light rays, bright glowing light in center, "
+               "well lit, dramatic atmosphere, rich vivid colors, sharp focus, National Geographic photography, "
+               "cinematic movie still, vertical portrait, no text, no watermark, no human face, "
+               "not cartoon, not illustration, not dark, not black")
 
 def cloudflare_photo(prompt_text, seed):
     if not CF_ACCOUNT_ID or not CF_TOKEN: return None
     url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
     prompts = [prompt_text + PHOTO_STYLE,
-               prompt_text + PHOTO_STYLE + f", different angle {seed}",
+               prompt_text + PHOTO_STYLE + f", different camera angle {seed}",
                " ".join(prompt_text.split()[:18]) + PHOTO_STYLE + ", bright daylight"]
     for try_no, p in enumerate(prompts):
         try:
@@ -385,7 +505,7 @@ def rang_wali_background(seed):
         d.ellipse([x-r,y-r,x+r,y+r], fill=c+(70,))
     return img.filter(ImageFilter.GaussianBlur(90))
 
-# ---- har scene ka clip banao ----
+LOOK = "eq=brightness=0.05:contrast=1.12:saturation=1.25,unsharp=5:5:0.8:5:5:0.0,vignette=angle=0.45"
 last_photo = None
 for idx, sc in enumerate(scenes):
     seg = segs[idx]
@@ -397,7 +517,7 @@ for idx, sc in enumerate(scenes):
             or archive_video(sc.get("video_search","nature"), raw))
     if mila:
         subprocess.run(["ffmpeg","-y","-stream_loop","-1","-i",raw,"-t",str(seg),
-            "-vf","scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,eq=brightness=0.04:saturation=1.15,setsar=1",
+            "-vf",f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,{LOOK},setsar=1",
             "-an","-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p",clip], check=True)
         print(f"Scene {idx+1} ASLI VIDEO lag gayi")
         continue
@@ -419,22 +539,34 @@ for idx, sc in enumerate(scenes):
     else:
         bg = photo
     roshni = brightness(bg)
-    if roshni < 70:
-        bg = ImageEnhance.Brightness(bg).enhance(min(2.6, 95/max(10,roshni)))
-        print("photo andheri thi, roshan kar di")
+    if roshni < 80:
+        bg = ImageEnhance.Brightness(bg).enhance(min(2.8, 105/max(10,roshni)))
+        print("photo andheri thi, roshan kar di, ab:", round(brightness(bg)))
     bg = ImageEnhance.Color(bg).enhance(1.15)
+    bg = ImageEnhance.Sharpness(bg).enhance(1.6)
     bg.save(f"frame{idx}.png")
-    zoom = "min(1+0.0022*on,1.25)" if idx % 2 == 0 else "max(1.25-0.0022*on,1.0)"
-    pan = "iw/2-(iw/zoom/2)+on*1.2" if idx % 3 == 0 else "iw/2-(iw/zoom/2)-on*1.2"
+    frames = int(seg*30)+15
+    if idx % 2 == 0:
+        zoom = f"1+0.28*on/{frames}"
+    else:
+        zoom = f"1.28-0.28*on/{frames}"
+    pan_x = f"iw/2-(iw/zoom/2)+({idx%3-1})*on*1.6"
+    pan_y = f"ih/2-(ih/zoom/2)+({1 if idx%2 else -1})*on*0.9"
     subprocess.run(["ffmpeg","-y","-loop","1","-t",str(seg+0.5),"-i",f"frame{idx}.png",
-        "-vf",f"scale=1620:2880,zoompan=z='{zoom}':x='{pan}':y='ih/2-(ih/zoom/2)':d={int(seg*30)+15}:s=1080x1920:fps=30,trim=duration={seg},setpts=PTS-STARTPTS",
+        "-vf",f"scale=2160:3840,zoompan=z='{zoom}':x='{pan_x}':y='{pan_y}':d={frames}:s=1080x1920:fps=30,trim=duration={seg},setpts=PTS-STARTPTS,{LOOK}",
         "-an","-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p",clip], check=True)
     print(f"Scene {idx+1} AI PHOTO lag gayi")
 
 def ts(v): return f"{int(v//3600)}:{int(v%3600//60):02d}:{v%60:05.2f}"
-def wrap(text, per_line=4):
-    words = text.split()
-    return "\\N".join(" ".join(words[i:i+per_line]) for i in range(0, len(words), per_line))
+def wrap(text, max_akshar=17):
+    lines = []; line = ""
+    for word in text.split():
+        if line and len(line) + 1 + len(word) > max_akshar:
+            lines.append(line); line = word
+        else:
+            line = (line + " " + word).strip()
+    if line: lines.append(line)
+    return "\\N".join(lines)
 
 ass = """[Script Info]
 ScriptType: v4.00+
@@ -444,20 +576,20 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: T,DejaVu Sans,76,&H0000FFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,9,5,8,50,50,190,1
-Style: P,DejaVu Sans,58,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,3,14,0,9,40,40,190,1
-Style: S,DejaVu Sans,72,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,10,6,5,60,60,0,1
-Style: H,DejaVu Sans,92,&H0000FFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,11,6,5,60,60,0,1
+Style: T,DejaVu Sans,72,&H0000FFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,9,5,8,50,50,190,1
+Style: P,DejaVu Sans,56,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,3,14,0,9,40,40,190,1
+Style: S,DejaVu Sans,66,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,10,6,5,60,60,0,1
+Style: H,DejaVu Sans,88,&H0000FFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,11,6,5,60,60,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 ass += f"Dialogue: 2,{ts(0)},{ts(dur)},P,,0,0,0,,{{\\pos(950,250)}}PART {part_no}\n"
-ass += f"Dialogue: 2,{ts(0)},{ts(dur)},T,,0,0,0,,{{\\pos(540,300)}}MYSTERY FACT\\N{wrap(title,3)}\n"
+ass += f"Dialogue: 2,{ts(0)},{ts(3)},T,,0,0,0,,{{\\pos(540,300)\\fad(200,600)}}MYSTERY FACT\\N{wrap(title,18)}\n"
 for i, sc in enumerate(scenes):
     st = starts[i]
     en = starts[i+1] if i+1 < len(scenes) else dur
-    ass += f"Dialogue: 1,{ts(st)},{ts(en)},S,,0,0,0,,{{\\pos(540,1180)}}{wrap(sc['text'],4)}\n"
+    ass += f"Dialogue: 1,{ts(st)},{ts(en)},S,,0,0,0,,{{\\pos(540,1180)}}{wrap(sc['text'],17)}\n"
 if has_next:
     ass += f"Dialogue: 3,{ts(max(0,dur-3.5))},{ts(dur)},H,,0,0,0,,{{\\pos(540,780)}}PART {part_no+1} ?\\NCOMMENT KARO\n"
 open("subs.ass","w",encoding="utf-8").write(ass)
@@ -487,7 +619,8 @@ parts_done.append({"part": part_no, "script": fact, "time": NOW})
 parts_done.sort(key=lambda p: p["part"])
 new_state = {"topic": final_topic if has_next else "", "part": part_no, "has_next": has_next,
              "covered": (covered + " " + data.get("covered",""))[-1500:] if has_next else "",
-             "parts": parts_done if has_next else []}
+             "parts": parts_done if has_next else [],
+             "script_parts": script_parts if has_next else {}}
 body = heading(final_topic) + "\n"
 for p in parts_done:
     body += f"\nPART {p['part']}  [BAN GAYA - {p['time']}]\n" + "-"*36 + "\n" + p["script"] + "\n\n\n"
