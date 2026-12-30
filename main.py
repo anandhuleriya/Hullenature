@@ -1,4 +1,4 @@
-print("VERSION 40 CLOUDFLARE FIX + INSTAGRAM POST")
+print("VERSION 42 SEEDHA 【entity-INSTAGRAM¦canonical_name=Instagram】 UPLOAD + VOICE HINDI FIX")
 import os, json, io, re, subprocess, urllib.parse, asyncio, time, base64, hashlib
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -17,7 +17,8 @@ CF_TOKEN = os.environ.get("CF_TOKEN", "").strip()
 IG_TOKEN = os.environ.get("IG_TOKEN", "").strip()
 IG_ID = os.environ.get("IG_ID", "").strip()
 print("Cloudflare secret mila:", bool(CF_ACCOUNT_ID and CF_TOKEN))
-print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
+print("【entity-Instagram¦canonical_name=Instagram】 secret mila:", bool(IG_TOKEN and IG_ID))
+print("IG_ID ke aakhri 4 ank:", IG_ID[-4:] if IG_ID else "khali")
 
 # ---------- Drive ----------
 def drive_service():
@@ -200,7 +201,7 @@ search_text = wiki_search(topic) if topic else ""
 finish_line = "YE AAKHRI PART 5 HAI. Poori story yahi finish karo, poora jawab do, has_next false rakho, next part ki baat bilkul mat karo." if part_no >= 5 else f"Agar detail bachi hai to has_next true rakho aur aakhir me bolo asli rahasya Part {part_no+1} me khulega. Story Part 5 me finish honi hai, us hisaab se baat baanto."
 
 # ---------- Gemini ----------
-prompt = f"""Tum ek Hindi mystery facts reel writer ho. Saara text Hinglish Roman me likho, jaise: Samundar ki sabse gehri jagah. Devanagari bilkul mat likho.
+prompt = f"""Tum ek Hindi mystery facts reel writer ho. text Hinglish Roman me likho, jaise: Samundar ki sabse gehri jagah. text_hi me wahi baat Devanagari Hindi me likho.
 Topic: {topic if topic else "khud ek naya topic chuno sirf mystery aur nature se, jaise ajeeb janwar, samundar ki gehrai, jungle, pahad, gufa, jheel, registan, aasmaan, purani jagah. Film, cricket, politics, celebrity wala topic bilkul mat chuno"}
 Ye is topic ka PART {part_no} hai.
 {finish_line}
@@ -209,8 +210,9 @@ Pichle part me ye bataya ja chuka hai, ye mat dohrana: {covered if covered else 
 Neeche search se mili asli jaankari hai, script isi par based rakho, isse bahar ki baat mat banao:
 {search_text if search_text else "(search me kuch nahi mila, apni pakki jaankari use karo)"}
 Sirf JSON do, aur kuch nahi. Format:
-{{"topic":"topic ka naam","title":"chhota title max 6 shabd Hinglish Roman me","hook":"pehli 3 second wali hook line 8-10 shabd Hinglish Roman me","scenes":[{{"text":"19-21 shabd Hinglish Roman me","image_prompt":"realistic photo description in English, no text, different scene"}},{{"text":"dusra hissa","image_prompt":"..."}},{{"text":"teesra hissa","image_prompt":"..."}},{{"text":"chautha hissa","image_prompt":"..."}},{{"text":"aakhri hissa","image_prompt":"..."}}],"has_next":true,"next_hook":"agar detail bachi hai to Part {part_no+1} ke liye hook line, warna khali","covered":"is part me jo bataya uska 2 line summary","outlines":["Part 1 me kya hai","Part 2 me kya hoga","Part 3 me kya hoga","Part 4 me kya hoga","Part 5 me story finish"],"caption":"Hindi caption hashtags ke sath"}}
+{{"topic":"topic ka naam","title":"chhota title max 6 shabd Hinglish Roman me","hook":"pehli 3 second wali hook line 8-10 shabd Hinglish Roman me","scenes":[{{"text":"19-21 shabd Hinglish Roman me","text_hi":"wahi baat Devanagari Hindi me","image_prompt":"realistic photo description in English, no text, different scene"}},{{"text":"dusra hissa Hinglish me","text_hi":"dusra hissa Devanagari me","image_prompt":"..."}},{{"text":"teesra hissa Hinglish me","text_hi":"teesra hissa Devanagari me","image_prompt":"..."}},{{"text":"chautha hissa Hinglish me","text_hi":"chautha hissa Devanagari me","image_prompt":"..."}},{{"text":"aakhri hissa Hinglish me","text_hi":"aakhri hissa Devanagari me","image_prompt":"..."}}],"has_next":true,"next_hook":"agar detail bachi hai to Part {part_no+1} ke liye hook line, warna khali","covered":"is part me jo bataya uska 2 line summary","outlines":["Part 1 me kya hai","Part 2 me kya hoga","Part 3 me kya hoga","Part 4 me kya hoga","Part 5 me story finish"],"caption":"Hindi caption hashtags ke sath"}}
 Total 5 scenes, kul 95-100 shabd, 50 second se zyada bilkul nahi. Har scene ki image_prompt dusre se bilkul alag ho, alag jagah, alag nazara.
+text_hi me wahi scene Devanagari me likho, jaise: एक ऐसी जगह जहाँ रात को आसमान में लाल रोशनी दिखती है। Number bhi Hindi shabdon me likho, ank mat likho. English shabd text_hi me mat likho, use bhi Hindi me likho jaise वीडियो, कमेंट.
 Pehla scene hook se shuru ho, 0-2 second me zor-daar shocking sawal wali line, intro bilkul nahi. Number ya naam hook me zaroor ho.
 Title 4-6 shabd ka ho, bada aur shocking.
 Dusra scene re-hook se shuru ho, jaise "Lekin asli baat ab hai..."
@@ -253,9 +255,11 @@ except Exception:
     data = {"topic": topic or "Mystery", "title": "Mystery Fact", "fact": clean[:350], "image_prompt": "mysterious realistic place", "caption": clean[:200]}
 title = data.get("title", "Mystery Fact")
 hook = data.get("hook", title)
-scenes = data.get("scenes") or [{"text": data.get("fact",""), "image_prompt": data.get("image_prompt","mysterious realistic place")}]
+scenes = data.get("scenes") or [{"text": data.get("fact",""), "text_hi": data.get("fact",""), "image_prompt": data.get("image_prompt","mysterious realistic place")}]
 scenes = [x for x in scenes if x.get("text")][:5]
 fact = " ".join(x["text"] for x in scenes)
+fact_voice = " ".join(x.get("text_hi") or x["text"] for x in scenes)
+print("VOICE SCRIPT:", fact_voice)
 final_topic = topic or data.get("topic") or title
 has_next = bool(data.get("has_next")) and part_no < 5
 next_hook = data.get("next_hook","")
@@ -423,7 +427,7 @@ async def make_voice():
             word_times.clear()
             if os.path.exists("voice.mp3"):
                 os.remove("voice.mp3")
-            comm = edge_tts.Communicate(fact, voice, pitch="-15Hz", rate="+5%")
+            comm = edge_tts.Communicate(fact_voice, voice, pitch="-8Hz", rate="+0%")
             with open("voice.mp3","wb") as f:
                 async for chunk in comm.stream():
                     if chunk["type"] == "audio":
@@ -450,10 +454,11 @@ ass += f"Dialogue: 1,{ts(0)},{ts(dur)},T,,0,0,0,,MYSTERY FACT\\N{title}\n"
 if has_next:
     ass += f"Dialogue: 1,{ts(max(0,dur-5))},{ts(dur)},H,,0,0,0,,PART {part_no+1} JALD AA RAHA HAI\n"
 if word_times:
+    hing = fact.split()
     for i in range(0, len(word_times), 3):
         grp = word_times[i:i+3]
         st = grp[0][0]; en = grp[-1][0] + grp[-1][1] + 0.15
-        txt = " ".join(g[2] for g in grp)
+        txt = " ".join(hing[i:i+3]) if i < len(hing) else " ".join(g[2] for g in grp)
         ass += f"Dialogue: 0,{ts(st)},{ts(en)},S,,0,0,0,,{txt}\n"
 else:
     words = fact.split(); chunks = [" ".join(words[i:i+3]) for i in range(0,len(words),3)]
@@ -506,41 +511,53 @@ drive_write(svc, "series.txt", series_id, json.dumps({"topic": final_topic if ha
 if not has_next:
     drive_append(svc, "ho_gaya_topics.txt", done_id, done_text, final_topic)
 
-# ---------- Drive upload + Instagram post ----------
+# ---------- Drive me save (sirf save, post yaha se nahi) ----------
 try:
     from googleapiclient.http import MediaFileUpload
     reel_name = f"{final_topic} Part {part_no}.mp4"
-    up = svc.files().create(
+    svc.files().create(
         body={"name": reel_name, "parents": [DRIVE_FOLDER_ID]},
         media_body=MediaFileUpload("reel.mp4", mimetype="video/mp4", resumable=True),
         fields="id").execute()
-    file_id = up["id"]
-    svc.permissions().create(fileId=file_id, body={"type": "anyone", "role": "reader"}).execute()
-    video_url = f"https://drive.google.com/uc?export=download&id={file_id}"
-    print("Drive me upload ho gayi:", reel_name)
-    print("Video link:", video_url)
-    if IG_TOKEN and IG_ID:
+    print("Drive me save ho gayi:", reel_name)
+except Exception as e:
+    print("DRIVE SAVE ERROR:", e)
+
+# ---------- Instagram post, seedha upload ----------
+try:
+    if not IG_TOKEN or not IG_ID:
+        print("IG_TOKEN ya IG_ID secret nahi mila, post nahi hui")
+    else:
         cap = data.get("caption", title)
+        print("Instagram post shuru, account ID ke aakhri 4 ank:", IG_ID[-4:])
         r = requests.post(f"https://graph.facebook.com/v21.0/{IG_ID}/media",
-            data={"media_type": "REELS", "video_url": video_url, "caption": cap, "access_token": IG_TOKEN}, timeout=60)
-        print("Instagram container jawab:", r.status_code, r.text[:400])
-        creation_id = r.json().get("id")
-        if creation_id:
+            data={"media_type": "REELS", "upload_type": "resumable", "caption": cap, "access_token": IG_TOKEN}, timeout=60)
+        print("Step 1 container jawab:", r.status_code, r.text[:500])
+        cj = r.json()
+        creation_id = cj.get("id")
+        upload_uri = cj.get("uri")
+        if creation_id and upload_uri:
+            video_bytes = open("reel.mp4", "rb").read()
+            print("Step 2 video bhej raha hu, size MB:", round(len(video_bytes)/1000000, 2))
+            up = requests.post(upload_uri, timeout=300,
+                headers={"Authorization": f"OAuth {IG_TOKEN}", "offset": "0", "file_size": str(len(video_bytes))},
+                data=video_bytes)
+            print("Step 2 upload jawab:", up.status_code, up.text[:500])
             for i in range(30):
                 time.sleep(10)
                 s = requests.get(f"https://graph.facebook.com/v21.0/{creation_id}",
                     params={"fields": "status_code,status", "access_token": IG_TOKEN}, timeout=30).json()
-                print("Instagram taiyaari:", s)
+                print("Step 3 Instagram taiyaari:", s)
                 if s.get("status_code") == "FINISHED":
                     p = requests.post(f"https://graph.facebook.com/v21.0/{IG_ID}/media_publish",
                         data={"creation_id": creation_id, "access_token": IG_TOKEN}, timeout=60)
-                    print("INSTAGRAM POST HO GAYI:", p.status_code, p.text[:400])
+                    print("【entity-INSTAGRAM¦canonical_name=Instagram】 POST HO GAYI:", p.status_code, p.text[:500])
                     break
                 if s.get("status_code") == "ERROR":
-                    print("Instagram ne reel mana kar di, upar wala status dekho")
+                    print("【entity-Instagram¦canonical_name=Instagram】 ne reel mana kar di, upar wala status dekho")
                     break
-    else:
-        print("IG_TOKEN ya IG_ID secret nahi mila, post nahi hui")
+        else:
+            print("Container nahi bana, upar Step 1 wala jawab dekho")
 except Exception as e:
     print("POST ERROR:", e)
 print("HO GAYA")
