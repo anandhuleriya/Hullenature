@@ -1,4 +1,4 @@
-print("VERSION 53 SCRIPT LIKHA TO SCRIPT, NAHI TO DETAIL")
+print("VERSION 54 MARK BADLO TO WAHI PART, POST KE BAAD BAN GAYA")
 import os, json, io, re, subprocess, asyncio, time, base64, hashlib, random
 from datetime import datetime, timezone, timedelta
 import requests
@@ -195,6 +195,16 @@ for line in series_text.splitlines():
     if line.startswith("STATE::"):
         try: state = json.loads(line[7:])
         except Exception: state = {}
+
+banna_baaki = [int(x) for x in re.findall(r"PART\s*(\d+)\s*\[ABHI BANNA HAI\]", series_text)]
+print("ABHI BANNA HAI wale part:", banna_baaki)
+if state.get("topic") and banna_baaki:
+    chahiye = min(banna_baaki)
+    if chahiye != int(state.get("part", 1)) + 1:
+        print("Tumne mark badla hai, ab PART", chahiye, "banega")
+        state["part"] = chahiye - 1
+        state["has_next"] = True
+        state["parts"] = [p for p in state.get("parts", []) if p.get("part", 0) < chahiye]
 
 topic = ""; part_no = 1; covered = ""; parts_done = []; script_parts = {}; detail_parts = {}
 if state.get("topic") and state.get("has_next"):
@@ -636,29 +646,7 @@ subprocess.run(["ffmpeg","-y","-i","reel.mp4","-frames:v","1","cover.jpg"], chec
 print("reel.mp4 ban gaya")
 open("caption.txt","w",encoding="utf-8").write(data.get("caption", title))
 
-parts_done = [p for p in parts_done if p.get("part") != part_no]
-parts_done.append({"part": part_no, "script": fact, "time": NOW})
-parts_done.sort(key=lambda p: p["part"])
-new_state = {"topic": final_topic if has_next else "", "part": part_no, "has_next": has_next,
-             "covered": (covered + " " + data.get("covered",""))[-1500:] if has_next else "",
-             "parts": parts_done if has_next else [],
-             "script_parts": script_parts if has_next else {},
-             "detail_parts": detail_parts if has_next else {}}
-body = heading(final_topic) + "\n"
-for p in parts_done:
-    body += f"\nPART {p['part']}  [BAN GAYA - {p['time']}]\n" + "-"*36 + "\n" + p["script"] + "\n\n\n"
-if has_next:
-    body += f"\nPART {part_no+1}  [ABHI BANNA HAI]\n" + "-"*36 + "\n\n\n"
-body += "\nSTATE::" + json.dumps(new_state, ensure_ascii=False) + "\n"
-write_file(ONGOING_F, "series.txt", series_fid, body)
-
-if not has_next:
-    note = heading(final_topic)
-    note += f"   {part_no} Part poore ho gaye\n   Aakhri reel: {NOW}\n" + "-"*36 + "\n"
-    for p in parts_done:
-        note += f"\nPART {p['part']}  [{p['time']}]\n" + p["script"] + "\n\n\n"
-    write_file(HO_F, "ho_gaya_topics.txt", ho_fid, (ho_text.rstrip() + "\n\n\n" + note) if ho_text.strip() else note)
-
+post_ho_gayi = False
 try:
     if not IG_TOKEN or not IG_ID:
         print("IG_TOKEN ya IG_ID secret nahi mila, post nahi hui")
@@ -682,10 +670,39 @@ try:
                 if s.get("status_code") == "FINISHED":
                     p = requests.post(f"https://graph.facebook.com/v21.0/{IG_ID}/media_publish",
                         data={"creation_id": creation_id, "access_token": IG_TOKEN}, timeout=60)
-                    print("INSTAGRAM POST HO GAYI:", p.status_code, p.text[:500]); break
+                    print("INSTAGRAM POST HO GAYI:", p.status_code, p.text[:500])
+                    if p.status_code == 200:
+                        post_ho_gayi = True
+                    break
                 if s.get("status_code") == "ERROR":
                     print("Instagram ne mana kar diya"); break
         else:
             print("Container nahi bana, Step 1 wala jawab dekho")
 except Exception as e: print("POST ERROR:", e)
+
+if not post_ho_gayi:
+    print(f"POST NAHI HUI, isliye PART {part_no} par BAN GAYA nahi likha")
+    print("Series purani hi rahegi, agla run yahi PART dobara banayega")
+else:
+    parts_done = [p for p in parts_done if p.get("part") != part_no]
+    parts_done.append({"part": part_no, "script": fact, "time": NOW})
+    parts_done.sort(key=lambda p: p["part"])
+    new_state = {"topic": final_topic if has_next else "", "part": part_no, "has_next": has_next,
+                 "covered": (covered + " " + data.get("covered",""))[-1500:] if has_next else "",
+                 "parts": parts_done if has_next else [],
+                 "script_parts": script_parts if has_next else {},
+                 "detail_parts": detail_parts if has_next else {}}
+    body = heading(final_topic) + "\n"
+    for p in parts_done:
+        body += f"\nPART {p['part']}  [BAN GAYA - {p['time']}]\n" + "-"*36 + "\n" + p["script"] + "\n\n\n"
+    if has_next:
+        body += f"\nPART {part_no+1}  [ABHI BANNA HAI]\n" + "-"*36 + "\n\n\n"
+    body += "\nSTATE::" + json.dumps(new_state, ensure_ascii=False) + "\n"
+    write_file(ONGOING_F, "series.txt", series_fid, body)
+    if not has_next:
+        note = heading(final_topic)
+        note += f"   {part_no} Part poore ho gaye\n   Aakhri reel: {NOW}\n" + "-"*36 + "\n"
+        for p in parts_done:
+            note += f"\nPART {p['part']}  [{p['time']}]\n" + p["script"] + "\n\n\n"
+        write_file(HO_F, "ho_gaya_topics.txt", ho_fid, (ho_text.rstrip() + "\n\n\n" + note) if ho_text.strip() else note)
 print("HO GAYA")
