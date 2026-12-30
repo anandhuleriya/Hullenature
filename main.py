@@ -1,5 +1,5 @@
-print("VERSION 38 VOICE FIX")
-import os, json, io, re, subprocess, urllib.parse, asyncio, time
+print("VERSION 39 CLOUDFLARE PHOTO MADHUR AWAAZ")
+import os, json, io, re, subprocess, urllib.parse, asyncio, time, base64, hashlib
 import requests
 from PIL import Image, ImageDraw, ImageFont
 try:
@@ -12,6 +12,9 @@ except Exception as e:
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID", "").strip()
 GOOGLE_DRIVE_JSON = os.environ.get("GOOGLE_DRIVE_JSON", "").strip()
+CF_ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID", "").strip()
+CF_TOKEN = os.environ.get("CF_TOKEN", "").strip()
+print("Cloudflare secret mila:", bool(CF_ACCOUNT_ID and CF_TOKEN))
 
 # ---------- Drive ----------
 def drive_service():
@@ -121,15 +124,6 @@ def drive_move(svc, name, from_parent, to_parent):
         print(name, "ho_gaya me move ho gayi")
     except Exception as e:
         print("MOVE ERROR", e)
-def trending_topics():
-    out = []
-    try:
-        r = requests.get("https://trends.google.com/trending/rss?geo=IN", timeout=20, headers={"User-Agent":"Mozilla/5.0"})
-        out = re.findall(r"<title>([^<]+)</title>", r.text)[1:11]
-    except Exception as e:
-        print("TRENDING ERROR", e)
-    print("TRENDING mile:", out[:5])
-    return out
 def drive_list(svc, parent):
     if not svc or not parent: return []
     try:
@@ -173,6 +167,7 @@ manual_outline = ""
 try:
     topics_folder_id = drive_folder(svc, "topics", DRIVE_FOLDER_ID)
     ongoing_folder_id = drive_folder(svc, "ongoing", DRIVE_FOLDER_ID)
+    ho_folder_id = drive_folder(svc, "ho_gaya", DRIVE_FOLDER_ID)
     manual_folders = [f for f in drive_list(svc, ongoing_folder_id) if f["mimeType"].endswith("folder")]
     if not manual_folders:
         manual_folders = [f for f in drive_list(svc, topics_folder_id) if f["mimeType"].endswith("folder")]
@@ -182,39 +177,47 @@ try:
     if manual_folders:
         mf = manual_folders[0]
         part_files = [f for f in drive_list(svc, mf["id"]) if f["name"].lower().startswith("part")]
-        part_files.sort(key=lambda x: x["name"].lower())
+        def part_num(f):
+            m = re.search(r"part(\d+)", f["name"].lower())
+            return int(m.group(1)) if m else 99
+        part_files = [f for f in part_files if part_num(f) <= 5]
+        part_files.sort(key=part_num)
         if part_files:
             topic = mf["name"]
-            digits = "".join(c for c in part_files[0]["name"] if c.isdigit())
-            part_no = int(digits) if digits else 1
+            part_no = part_num(part_files[0])
             manual_outline = drive_read_id(svc, part_files[0]["id"])
-            print("TUMHARI FILE mili:", topic, part_files[0]["name"], len(manual_outline), "akshar")
+            print("TUMHARI FILE mili:", topic, part_files[0]["name"], "PART", part_no, len(manual_outline), "akshar")
+        else:
+            print("Folder me Part 5 se upar ki file hai, folder ho_gaya me bhej raha hu")
+            drive_move(svc, mf["name"], ongoing_folder_id, ho_folder_id)
+            topic = ""; part_no = 1; covered = ""
 except Exception as e:
     print("MANUAL FOLDER ERROR", e)
 search_text = wiki_search(topic) if topic else ""
+finish_line = "YE AAKHRI PART 5 HAI. Poori story yahi finish karo, poora jawab do, has_next false rakho, next part ki baat bilkul mat karo." if part_no >= 5 else f"Agar detail bachi hai to has_next true rakho aur aakhir me bolo asli rahasya Part {part_no+1} me khulega. Story Part 5 me finish honi hai, us hisaab se baat baanto."
 
 # ---------- Gemini ----------
 prompt = f"""Tum ek Hindi mystery facts reel writer ho. Saara text Hinglish Roman me likho, jaise: Samundar ki sabse gehri jagah. Devanagari bilkul mat likho.
 Topic: {topic if topic else "khud ek naya topic chuno sirf mystery aur nature se, jaise ajeeb janwar, samundar ki gehrai, jungle, pahad, gufa, jheel, registan, aasmaan, purani jagah. Film, cricket, politics, celebrity wala topic bilkul mat chuno"}
 Ye is topic ka PART {part_no} hai.
+{finish_line}
 Pichle part me ye bataya ja chuka hai, ye mat dohrana: {covered if covered else "kuch nahi, ye pehla part hai"}
 {("Tumne is part ke liye ye likh ke diya hai, script isi par banao: " + manual_outline) if manual_outline else ""}
 Neeche search se mili asli jaankari hai, script isi par based rakho, isse bahar ki baat mat banao:
 {search_text if search_text else "(search me kuch nahi mila, apni pakki jaankari use karo)"}
 Sirf JSON do, aur kuch nahi. Format:
-{{"topic":"topic ka naam","title":"chhota title max 6 shabd Hinglish Roman me","hook":"pehli 3 second wali hook line 8-10 shabd Hinglish Roman me","scenes":[{{"text":"24-26 shabd Hinglish Roman me","image_prompt":"realistic photo description in English, no text"}},{{"text":"dusra hissa","image_prompt":"..."}},{{"text":"teesra hissa","image_prompt":"..."}},{{"text":"chautha hissa","image_prompt":"..."}},{{"text":"aakhri hissa","image_prompt":"..."}}],"has_next":true,"next_hook":"agar detail bachi hai to Part {part_no+1} ke liye hook line, warna khali","covered":"is part me jo bataya uska 2 line summary","outlines":["Part 1 me kya hai","Part 2 me kya hoga","Part 3 me kya hoga"],"caption":"Hindi caption hashtags ke sath"}}
-Total 5 scenes, kul 120-130 shabd, 1 minute se zyada bilkul nahi. Pehla scene hook se shuru ho, 0-2 second me zor-daar shocking sawal wali line, intro bilkul nahi. Hook aisi ho: "Kya tumhe pata hai...?", "Ye jagah insaan ko nigal leti hai!", "Science bhi iska jawab nahi de paya!" Number ya naam hook me zaroor ho.
+{{"topic":"topic ka naam","title":"chhota title max 6 shabd Hinglish Roman me","hook":"pehli 3 second wali hook line 8-10 shabd Hinglish Roman me","scenes":[{{"text":"19-21 shabd Hinglish Roman me","image_prompt":"realistic photo description in English, no text, different scene"}},{{"text":"dusra hissa","image_prompt":"..."}},{{"text":"teesra hissa","image_prompt":"..."}},{{"text":"chautha hissa","image_prompt":"..."}},{{"text":"aakhri hissa","image_prompt":"..."}}],"has_next":true,"next_hook":"agar detail bachi hai to Part {part_no+1} ke liye hook line, warna khali","covered":"is part me jo bataya uska 2 line summary","outlines":["Part 1 me kya hai","Part 2 me kya hoga","Part 3 me kya hoga","Part 4 me kya hoga","Part 5 me story finish"],"caption":"Hindi caption hashtags ke sath"}}
+Total 5 scenes, kul 95-100 shabd, 50 second se zyada bilkul nahi. Har scene ki image_prompt dusre se bilkul alag ho, alag jagah, alag nazara.
+Pehla scene hook se shuru ho, 0-2 second me zor-daar shocking sawal wali line, intro bilkul nahi. Number ya naam hook me zaroor ho.
 Title 4-6 shabd ka ho, bada aur shocking.
-Dusra scene re-hook se shuru ho, jaise "Lekin asli baat ab hai..." taaki log rukein.
+Dusra scene re-hook se shuru ho, jaise "Lekin asli baat ab hai..."
 Aakhri line pehli hook line se judi ho, taaki reel loop me fir se shuru lage.
-Aakhri scene ke aakhir me bolo: Next part ke liye comment karo, dost ko bhejo aur save kar lo.
-Caption me 5-7 hashtag hon, aur caption ki pehli line shocking ho.
-Agar is topic par aur detail bachi hai jo is 1 minute me nahi aayi, to has_next true rakho aur aakhri scene ke aakhir me next_hook wali baat bolkar khatam karo, jaise: lekin asli rahasya to Part {part_no+1} me khulega.
-Agar sab khatam ho gaya to has_next false aur aakhri scene me poora jawab dekar khatam karo.
-Har scene me ek pakki baat ho, naam, saal ya number ke sath. Filler bilkul mat likho, jaise "doston aaj hum baat karenge", "dimaag hil jayega", "video ko ant tak dekhein", "asli data alag hai". Sirf topic ki baat karo, dusre kisi insaan ya dusre topic par mat jao. Search wali jaankari topic se mel na khaye to use chhod do.
-outlines me saare part ki list do, jitne part is topic par ban sakte hain, har ek me 1 line ki kya bataya jayega. Part 1 wala pehla hoga.
-Agar baat shareer ke andar ki hai, jaise janwar ya insaan ke body parts, to image_prompt me "anatomy diagram, cross section, inside view, medical illustration" likho taaki andar ki photo bane, bahar ki nahi.
-Number Hindi shabdon me likho, ank mat likho. Jaise 20 saal ki jagah bees saal, 481 feet ki jagah chaar sau ikyasi feet, 2560 ki jagah do hazaar paanch sau saath, 2.3 million ki jagah teis lakh. English number bilkul mat likho, twenty, hundred jaisa kuch nahi.
+Aakhri scene ke aakhir me bolo: {"comment karo, dost ko bhejo aur save kar lo" if part_no >= 5 else "Next part ke liye comment karo, dost ko bhejo aur save kar lo"}.
+Caption me 5-7 hashtag hon, pehli line shocking ho.
+Har scene me ek pakki baat ho, naam, saal ya number ke sath. Filler bilkul mat likho. Sirf topic ki baat karo.
+outlines me zyada se zyada 5 part hon, Part 5 me story finish ho.
+Agar baat shareer ke andar ki hai to image_prompt me "anatomy diagram, cross section, inside view, medical illustration" likho.
+Number Hindi shabdon me likho, ank mat likho. English number bilkul mat likho.
 Jhoothi baat mat banao."""
 text = ""
 last_error = ""
@@ -251,27 +254,24 @@ scenes = data.get("scenes") or [{"text": data.get("fact",""), "image_prompt": da
 scenes = [x for x in scenes if x.get("text")][:5]
 fact = " ".join(x["text"] for x in scenes)
 final_topic = topic or data.get("topic") or title
-has_next = bool(data.get("has_next")) and part_no < 5 and part_no < 6
+has_next = bool(data.get("has_next")) and part_no < 5
 next_hook = data.get("next_hook","")
 print("TITLE:", title); print("HOOK:", hook); print("SCENES:", len(scenes), "PART", part_no, "AGLA PART:", has_next)
 W, H = 1080, 1920
-def font(size):
-    return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size)
-def wrap(d, txt, f, maxw):
-    lines, line = [], ""
-    for w in txt.split():
-        t=(line+" "+w).strip()
-        if d.textbbox((0,0),t,font=f)[2]<=maxw: line=t
-        else: lines.append(line); line=w
-    if line: lines.append(line)
-    return lines
-def center(d,y,txt,f,fill):
-    box=d.textbbox((0,0),txt,font=f)
-    d.text(((W-(box[2]-box[0]))/2+3,y+3),txt,font=f,fill=(0,0,0))
-    d.text(((W-(box[2]-box[0]))/2,y),txt,font=f,fill=fill)
+used_hashes = set()
+def photo_hash(img):
+    return hashlib.md5(img.convert("L").resize((16,16)).tobytes()).hexdigest()
+def fresh(img):
+    if img is None: return None
+    h = photo_hash(img)
+    if h in used_hashes:
+        print("ye photo pehle use ho chuki hai, chhod di")
+        return None
+    used_hashes.add(h)
+    return img
 def commons_photo(words, seed=0):
     try:
-        r = requests.get("https://commons.wikimedia.org/w/api.php", params={"action":"query","generator":"search","gsrsearch":words+" filetype:bitmap","gsrnamespace":6,"gsrlimit":10,"prop":"imageinfo","iiprop":"url|size|mime","iiurlwidth":900,"format":"json"}, timeout=30, headers={"User-Agent":"mystery-reel/1.0"})
+        r = requests.get("https://commons.wikimedia.org/w/api.php", params={"action":"query","generator":"search","gsrsearch":words+" filetype:bitmap","gsrnamespace":6,"gsrlimit":15,"prop":"imageinfo","iiprop":"url|size|mime","iiurlwidth":900,"format":"json"}, timeout=30, headers={"User-Agent":"mystery-reel/1.0"})
         cands = []
         for pg in r.json().get("query",{}).get("pages",{}).values():
             ii = (pg.get("imageinfo") or [{}])[0]
@@ -286,12 +286,14 @@ def commons_photo(words, seed=0):
             cands.append((overlap*10 + h/max(1,w), ii.get("thumburl") or ii.get("url")))
         cands.sort(reverse=True)
         cands = cands[seed % len(cands):] + cands[:seed % len(cands)] if cands else cands
-        for _, url in cands[:4]:
+        for _, url in cands[:6]:
             try:
                 ir = requests.get(url, timeout=60, headers={"User-Agent":"mystery-reel/1.0"})
                 if ir.status_code == 200 and len(ir.content) > 30000:
-                    print("asli photo Commons se:", words)
-                    return Image.open(io.BytesIO(ir.content)).convert("RGB")
+                    img = fresh(Image.open(io.BytesIO(ir.content)).convert("RGB"))
+                    if img:
+                        print("asli photo Commons se:", words)
+                        return img
             except Exception: pass
     except Exception as e:
         print("commons fail", e)
@@ -329,6 +331,33 @@ def archive_video(words, idx):
     except Exception as e:
         print("archive fail", e)
     return None
+def cloudflare_photo(prompt_text, seed):
+    if not CF_ACCOUNT_ID or not CF_TOKEN:
+        print("Cloudflare secret nahi hai, AI photo nahi banegi")
+        return None
+    url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    for try_no in range(3):
+        try:
+            r = requests.post(url, timeout=120, headers={"Authorization": f"Bearer {CF_TOKEN}", "Content-Type": "application/json"},
+                json={"prompt": prompt_text + ", photorealistic, cinematic, dramatic light, vertical portrait, no text, no watermark", "steps": 6, "seed": seed + try_no*1000})
+            print("Cloudflare photo try", try_no+1, r.status_code)
+            if r.status_code == 200:
+                if "application/json" in r.headers.get("content-type",""):
+                    b64 = r.json().get("result",{}).get("image","")
+                    raw = base64.b64decode(b64) if b64 else b""
+                else:
+                    raw = r.content
+                if len(raw) > 20000:
+                    img = fresh(Image.open(io.BytesIO(raw)).convert("RGB"))
+                    if img:
+                        print("AI photo Cloudflare se ban gayi")
+                        return img
+            else:
+                print("Cloudflare jawab:", r.text[:300])
+        except Exception as e:
+            print("Cloudflare fail", e)
+        time.sleep(5)
+    return None
 def get_photo(prompt_text, seed):
     words = (topic + " " + " ".join(prompt_text.split()[:3])).strip()
     photo = commons_photo(words, seed)
@@ -337,28 +366,22 @@ def get_photo(prompt_text, seed):
         photo = commons_photo(topic, seed+2)
         if photo: return photo
     try:
-        r = requests.get("https://api.openverse.org/v1/images/", params={"q": words, "page_size": 12}, timeout=30)
+        r = requests.get("https://api.openverse.org/v1/images/", params={"q": words, "page_size": 15}, timeout=30)
         results = r.json().get("results", [])
         results = results[seed % len(results):] + results[:seed % len(results)] if results else results
         for item in results:
             try:
                 ir = requests.get(item["url"], timeout=60)
                 if ir.status_code == 200 and len(ir.content) > 30000:
-                    print("asli photo Openverse se:", words)
-                    return Image.open(io.BytesIO(ir.content)).convert("RGB")
+                    img = fresh(Image.open(io.BytesIO(ir.content)).convert("RGB"))
+                    if img:
+                        print("asli photo Openverse se:", words)
+                        return img
             except Exception: pass
     except Exception as e:
         print("openverse fail", e)
-    q = urllib.parse.quote(prompt_text + ", photorealistic, cinematic, dramatic light, vertical")
-    for sd in [seed, seed+100, seed+200]:
-        try:
-            r = requests.get(f"https://image.pollinations.ai/prompt/{q}?width=720&height=1280&model=turbo&nologo=true&seed={sd}", timeout=120)
-            print("AI photo try", r.status_code)
-            if r.status_code == 200 and len(r.content) > 20000:
-                return Image.open(io.BytesIO(r.content)).convert("RGB")
-        except Exception as e:
-            print("AI photo fail", e)
-    return None
+    print("asli alag photo nahi mili, AI se bana raha hu")
+    return cloudflare_photo(prompt_text, seed)
 last_photo = None
 scene_media = []
 for idx,sc in enumerate(scenes):
@@ -369,11 +392,11 @@ for idx,sc in enumerate(scenes):
     scene_media.append(clip)
     photo = get_photo(sc.get("image_prompt","mysterious place"), idx*7+3)
     if photo is None:
-        photo = get_photo(topic + " nature mystery", idx*13+5)
+        photo = cloudflare_photo((topic or title) + " " + sc.get("image_prompt","nature mystery"), idx*13+5)
     if photo is None:
         photo = last_photo.copy() if last_photo else None
     if photo is None:
-        raise SystemExit("PHOTO NAHI MILI, reel nahi banegi, topic badal ke fir chalegi")
+        raise SystemExit("PHOTO NAHI MILI, reel nahi banegi")
     last_photo = photo.copy()
     photo=photo.crop((0,0,photo.width,int(photo.height*0.92)))
     scale=max(W/photo.width,H/photo.height)
@@ -390,14 +413,14 @@ for idx,sc in enumerate(scenes):
 word_times = []
 async def make_voice():
     import edge_tts
-    voices = ["hi-IN-SwaraNeural", "hi-IN-SwaraNeural", "hi-IN-MadhurNeural"]
+    voices = ["hi-IN-MadhurNeural", "hi-IN-MadhurNeural", "hi-IN-SwaraNeural"]
     for voice in voices:
         try:
             print("Voice try:", voice)
             word_times.clear()
             if os.path.exists("voice.mp3"):
                 os.remove("voice.mp3")
-            comm = edge_tts.Communicate(fact, voice, pitch="-10Hz", rate="-5%")
+            comm = edge_tts.Communicate(fact, voice, pitch="-15Hz", rate="+5%")
             with open("voice.mp3","wb") as f:
                 async for chunk in comm.stream():
                     if chunk["type"] == "audio":
@@ -413,16 +436,16 @@ async def make_voice():
     raise Exception("Teeno baar voice nahi bani")
 asyncio.run(make_voice())
 dur=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0","voice.mp3"]))
+print("REEL LAMBAI second:", dur)
 total=max(1,len(fact.split())); starts=[]; t=0.0
 for sc in scenes:
     starts.append(t); t+=dur*len(sc["text"].split())/total
 def ts(v): return f"{int(v//3600)}:{int(v%3600//60):02d}:{v%60:05.2f}"
-ass="[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\nStyle: P,Noto Sans Devanagari,40,&H00FF00FF,&H00000000,&H96000000,1,3,1,9,40,40,60\nStyle: T,Noto Sans Devanagari,46,&H0000FFFF,&H00000000,&H96000000,1,4,2,8,60,60,70\nStyle: H,Noto Sans Devanagari,62,&H00FFFF00,&H00000000,&H96000000,1,5,2,5,70,70,0\nStyle: S,Noto Sans Devanagari,56,&H00FFFFFF,&H00000000,&H96000000,1,4,2,2,90,150,380\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+ass="[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\nStyle: P,Noto Sans Devanagari,44,&H00FF00FF,&H00000000,&H96000000,1,3,1,9,40,40,60\nStyle: T,Noto Sans Devanagari,50,&H0000FFFF,&H00000000,&H96000000,1,4,2,8,60,60,70\nStyle: H,Noto Sans Devanagari,68,&H0000FFFF,&H00000000,&H96000000,1,5,2,5,70,70,0\nStyle: S,Noto Sans Devanagari,70,&H00FFFFFF,&H00000000,&H96000000,1,5,2,2,80,80,520\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
 ass += f"Dialogue: 1,{ts(0)},{ts(dur)},P,,0,0,0,,PART {part_no}\n"
 ass += f"Dialogue: 1,{ts(0)},{ts(dur)},T,,0,0,0,,MYSTERY FACT\\N{title}\n"
-ass += f"Dialogue: 1,{ts(0)},{ts(min(6,dur))},H,,0,0,0,,{hook.upper()}\n"
 if has_next:
-    ass += f"Dialogue: 1,{ts(max(0,dur-6))},{ts(dur)},H,,0,0,0,,PART {part_no+1} JALD AA RAHA HAI\n"
+    ass += f"Dialogue: 1,{ts(max(0,dur-5))},{ts(dur)},H,,0,0,0,,PART {part_no+1} JALD AA RAHA HAI\n"
 if word_times:
     for i in range(0, len(word_times), 3):
         grp = word_times[i:i+3]
@@ -453,9 +476,8 @@ print("reel.mp4 ban gaya")
 with open("caption.txt", "w", encoding="utf-8") as f:
     f.write(data.get("caption", title))
 
-# Drive me topic folder + part files + ho_gaya move
 try:
-    outlines = data.get("outlines") or []
+    outlines = (data.get("outlines") or [])[:5]
     topics_folder = drive_folder(svc, "topics", DRIVE_FOLDER_ID)
     ongoing_folder = drive_folder(svc, "ongoing", DRIVE_FOLDER_ID)
     if topics_folder and ongoing_folder and not drive_find(svc, final_topic, ongoing_folder):
@@ -472,9 +494,12 @@ try:
         drive_create_file(svc, f"part{part_no}.txt", topic_folder, data.get("covered",""))
     if topic_folder and ho_topic:
         drive_move(svc, f"part{part_no}.txt", topic_folder, ho_topic)
+    if not has_next and ongoing_folder and ho_folder:
+        drive_move(svc, final_topic, ongoing_folder, ho_folder)
+        print("Story finish, poora folder ho_gaya me gaya")
 except Exception as e:
     print("FOLDER STRUCTURE ERROR", e)
-drive_write(svc, "series.txt", series_id, json.dumps({"topic": final_topic, "part": part_no, "has_next": has_next, "covered": (covered+" "+data.get("covered",""))[-1500:]}, ensure_ascii=False))
+drive_write(svc, "series.txt", series_id, json.dumps({"topic": final_topic if has_next else "", "part": part_no, "has_next": has_next, "covered": (covered+" "+data.get("covered",""))[-1500:] if has_next else ""}, ensure_ascii=False))
 if not has_next:
     drive_append(svc, "ho_gaya_topics.txt", done_id, done_text, final_topic)
 print("HO GAYA")
