@@ -1,4 +1,4 @@
-print("VERSION 39 CLOUDFLARE PHOTO MADHUR AWAAZ")
+print("VERSION 40 CLOUDFLARE FIX + INSTAGRAM POST")
 import os, json, io, re, subprocess, urllib.parse, asyncio, time, base64, hashlib
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -14,7 +14,10 @@ DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID", "").strip()
 GOOGLE_DRIVE_JSON = os.environ.get("GOOGLE_DRIVE_JSON", "").strip()
 CF_ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID", "").strip()
 CF_TOKEN = os.environ.get("CF_TOKEN", "").strip()
+IG_TOKEN = os.environ.get("IG_TOKEN", "").strip()
+IG_ID = os.environ.get("IG_ID", "").strip()
 print("Cloudflare secret mila:", bool(CF_ACCOUNT_ID and CF_TOKEN))
+print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 
 # ---------- Drive ----------
 def drive_service():
@@ -339,7 +342,7 @@ def cloudflare_photo(prompt_text, seed):
     for try_no in range(3):
         try:
             r = requests.post(url, timeout=120, headers={"Authorization": f"Bearer {CF_TOKEN}", "Content-Type": "application/json"},
-                json={"prompt": prompt_text + ", photorealistic, cinematic, dramatic light, vertical portrait, no text, no watermark", "steps": 6, "seed": seed + try_no*1000})
+                json={"prompt": prompt_text + f", photorealistic, cinematic, dramatic light, vertical portrait, no text, no watermark, variation {seed + try_no}", "steps": 6})
             print("Cloudflare photo try", try_no+1, r.status_code)
             if r.status_code == 200:
                 if "application/json" in r.headers.get("content-type",""):
@@ -502,4 +505,42 @@ except Exception as e:
 drive_write(svc, "series.txt", series_id, json.dumps({"topic": final_topic if has_next else "", "part": part_no, "has_next": has_next, "covered": (covered+" "+data.get("covered",""))[-1500:] if has_next else ""}, ensure_ascii=False))
 if not has_next:
     drive_append(svc, "ho_gaya_topics.txt", done_id, done_text, final_topic)
+
+# ---------- Drive upload + Instagram post ----------
+try:
+    from googleapiclient.http import MediaFileUpload
+    reel_name = f"{final_topic} Part {part_no}.mp4"
+    up = svc.files().create(
+        body={"name": reel_name, "parents": [DRIVE_FOLDER_ID]},
+        media_body=MediaFileUpload("reel.mp4", mimetype="video/mp4", resumable=True),
+        fields="id").execute()
+    file_id = up["id"]
+    svc.permissions().create(fileId=file_id, body={"type": "anyone", "role": "reader"}).execute()
+    video_url = f"https://drive.google.com/uc?export=download&id={file_id}"
+    print("Drive me upload ho gayi:", reel_name)
+    print("Video link:", video_url)
+    if IG_TOKEN and IG_ID:
+        cap = data.get("caption", title)
+        r = requests.post(f"https://graph.facebook.com/v21.0/{IG_ID}/media",
+            data={"media_type": "REELS", "video_url": video_url, "caption": cap, "access_token": IG_TOKEN}, timeout=60)
+        print("Instagram container jawab:", r.status_code, r.text[:400])
+        creation_id = r.json().get("id")
+        if creation_id:
+            for i in range(30):
+                time.sleep(10)
+                s = requests.get(f"https://graph.facebook.com/v21.0/{creation_id}",
+                    params={"fields": "status_code,status", "access_token": IG_TOKEN}, timeout=30).json()
+                print("Instagram taiyaari:", s)
+                if s.get("status_code") == "FINISHED":
+                    p = requests.post(f"https://graph.facebook.com/v21.0/{IG_ID}/media_publish",
+                        data={"creation_id": creation_id, "access_token": IG_TOKEN}, timeout=60)
+                    print("INSTAGRAM POST HO GAYI:", p.status_code, p.text[:400])
+                    break
+                if s.get("status_code") == "ERROR":
+                    print("Instagram ne reel mana kar di, upar wala status dekho")
+                    break
+    else:
+        print("IG_TOKEN ya IG_ID secret nahi mila, post nahi hui")
+except Exception as e:
+    print("POST ERROR:", e)
 print("HO GAYA")
