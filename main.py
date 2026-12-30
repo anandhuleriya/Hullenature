@@ -1,4 +1,4 @@
-print("VERSION 37 PHOTO PAKKI")
+print("VERSION 38 VOICE FIX")
 import os, json, io, re, subprocess, urllib.parse, asyncio, time
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -173,7 +173,6 @@ manual_outline = ""
 try:
     topics_folder_id = drive_folder(svc, "topics", DRIVE_FOLDER_ID)
     ongoing_folder_id = drive_folder(svc, "ongoing", DRIVE_FOLDER_ID)
-    # ongoing me pehle se koi topic folder hai to wahi chalega
     manual_folders = [f for f in drive_list(svc, ongoing_folder_id) if f["mimeType"].endswith("folder")]
     if not manual_folders:
         manual_folders = [f for f in drive_list(svc, topics_folder_id) if f["mimeType"].endswith("folder")]
@@ -391,14 +390,28 @@ for idx,sc in enumerate(scenes):
 word_times = []
 async def make_voice():
     import edge_tts
-    comm = edge_tts.Communicate(fact, "hi-IN-MadhurNeural", pitch="-8Hz", rate="+2%")
-    with open("voice.mp3","wb") as f:
-        async for chunk in comm.stream():
-            if chunk["type"] == "audio":
-                f.write(chunk["data"])
-            elif chunk["type"] == "WordBoundary":
-                word_times.append((chunk["offset"]/10000000, chunk["duration"]/10000000, chunk["text"]))
-asyncio.run(make_voice()); print("ladki ki gehri aawaz ban gayi, shabd mile:", len(word_times))
+    voices = ["hi-IN-SwaraNeural", "hi-IN-SwaraNeural", "hi-IN-MadhurNeural"]
+    for voice in voices:
+        try:
+            print("Voice try:", voice)
+            word_times.clear()
+            if os.path.exists("voice.mp3"):
+                os.remove("voice.mp3")
+            comm = edge_tts.Communicate(fact, voice, pitch="-10Hz", rate="-5%")
+            with open("voice.mp3","wb") as f:
+                async for chunk in comm.stream():
+                    if chunk["type"] == "audio":
+                        f.write(chunk["data"])
+                    elif chunk["type"] == "WordBoundary":
+                        word_times.append((chunk["offset"]/10000000, chunk["duration"]/10000000, chunk["text"]))
+            if os.path.exists("voice.mp3") and os.path.getsize("voice.mp3") > 5000:
+                print("Voice ban gayi:", voice, "shabd mile:", len(word_times))
+                return
+        except Exception as e:
+            print("Voice fail:", voice, e)
+            await asyncio.sleep(5)
+    raise Exception("Teeno baar voice nahi bani")
+asyncio.run(make_voice())
 dur=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0","voice.mp3"]))
 total=max(1,len(fact.split())); starts=[]; t=0.0
 for sc in scenes:
