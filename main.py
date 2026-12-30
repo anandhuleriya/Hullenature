@@ -1,4 +1,4 @@
-print("VERSION 52 CHHOTI SCRIPT BHI CHALEGI + BLACK WHITE MANA")
+print("VERSION 53 SCRIPT LIKHA TO SCRIPT, NAHI TO DETAIL")
 import os, json, io, re, subprocess, asyncio, time, base64, hashlib, random
 from datetime import datetime, timezone, timedelta
 import requests
@@ -144,22 +144,28 @@ def script_theek(lines):
     return len(lines) >= 3 and len(" ".join(lines).split()) >= 20
 
 def parse_topics(text):
-    entries = []; current = None; script_part = None
+    entries = []; current = None; mode = None; part = None
     for raw in text.splitlines():
         line = raw.strip()
-        m = re.match(r"SCRIPT::PART\s*(\d+)", line, re.I)
-        if m:
-            script_part = int(m.group(1))
+        m_script = re.match(r"SCRIPT\s*::?\s*PART\s*(\d+)\s*:?$", line, re.I)
+        m_detail = re.match(r"PART\s*(\d+)\s*:?$", line, re.I)
+        if m_script:
+            mode = "scripts"; part = int(m_script.group(1))
             if current is not None:
-                current["scripts"].setdefault(script_part, [])
+                current["scripts"].setdefault(part, [])
+            continue
+        if m_detail:
+            mode = "details"; part = int(m_detail.group(1))
+            if current is not None:
+                current["details"].setdefault(part, [])
             continue
         if not line:
-            script_part = None
+            mode = None; part = None
             continue
-        if script_part is not None and current is not None:
-            current["scripts"][script_part].append(line)
+        if mode is not None and current is not None:
+            current[mode][part].append(line)
         else:
-            current = {"topic": line, "scripts": {}}
+            current = {"topic": line, "scripts": {}, "details": {}}
             entries.append(current)
     return entries
 
@@ -167,8 +173,10 @@ def format_topics(entries):
     blocks = []
     for e in entries:
         block = e["topic"]
-        for p in sorted(e["scripts"]):
-            if e["scripts"][p]:
+        for p in sorted(set(e["scripts"]) | set(e["details"])):
+            if e["details"].get(p):
+                block += f"\n\n\nPART {p}\n" + "\n".join(e["details"][p])
+            if e["scripts"].get(p):
                 block += f"\n\n\nSCRIPT::PART {p}\n" + "\n".join(e["scripts"][p])
         blocks.append(block)
     return "\n\n\n".join(blocks) + ("\n" if blocks else "")
@@ -177,8 +185,10 @@ done_topics = [x.strip() for x in ho_text.splitlines() if x.strip() and not x.st
 entries = parse_topics(topics_text)
 print("DRIVE topics.txt me mile topic:", [e["topic"] for e in entries])
 for e in entries:
+    for p, lines in e["details"].items():
+        print(" ", e["topic"], "PART", p, "DETAIL line:", len(lines))
     for p, lines in e["scripts"].items():
-        print(" ", e["topic"], "PART", p, "script line:", len(tod_lines(lines)), "shabd:", len(" ".join(lines).split()), "theek hai:", script_theek(lines))
+        print(" ", e["topic"], "PART", p, "SCRIPT line:", len(tod_lines(lines)), "shabd:", len(" ".join(lines).split()), "theek hai:", script_theek(lines))
 
 state = {}
 for line in series_text.splitlines():
@@ -186,14 +196,15 @@ for line in series_text.splitlines():
         try: state = json.loads(line[7:])
         except Exception: state = {}
 
-topic = ""; part_no = 1; covered = ""; parts_done = []; script_parts = {}
+topic = ""; part_no = 1; covered = ""; parts_done = []; script_parts = {}; detail_parts = {}
 if state.get("topic") and state.get("has_next"):
     topic = state["topic"]; part_no = int(state.get("part",1)) + 1
     covered = state.get("covered",""); parts_done = state.get("parts",[])
     script_parts = state.get("script_parts", {})
+    detail_parts = state.get("detail_parts", {})
     print("SERIES chal rahi hai, PART", part_no, topic)
 if part_no > 5:
-    topic = ""; part_no = 1; covered = ""; parts_done = []; script_parts = {}
+    topic = ""; part_no = 1; covered = ""; parts_done = []; script_parts = {}; detail_parts = {}
 
 if not topic and len(entries) == 0:
     print("topics.txt khaali hai, naye topic dhund raha hu...")
@@ -203,7 +214,7 @@ Film, cricket, politics, celebrity bilkul nahi.
 Ye topic pehle ho chuke hain, ye mat do: {done_topics}"""))
     for t in data_t.get("topics", []):
         if t.strip() and t.strip() not in [e["topic"] for e in entries]:
-            entries.append({"topic": t.strip(), "scripts": {}})
+            entries.append({"topic": t.strip(), "scripts": {}, "details": {}})
     write_file(TOPICS_F, "topics.txt", topics_fid, format_topics(entries))
     print("Naye topic likh diye, kul:", len(entries))
 
@@ -211,22 +222,31 @@ if not topic and entries:
     first = entries[0]
     topic = first["topic"]
     script_parts = {str(p): tod_lines(lines) for p, lines in first["scripts"].items() if script_theek(lines)}
+    detail_parts = {str(p): lines for p, lines in first["details"].items() if lines}
     for p, lines in first["scripts"].items():
         if not script_theek(lines):
-            print(f"PART {p} ki script bahut chhoti hai ({len(tod_lines(lines))} line, {len(' '.join(lines).split())} shabd), use nahi manenge, khud bana raha hu")
-    print("DRIVE se pehla topic uthaya:", topic, "file wali script ke part:", sorted(script_parts.keys()))
+            print(f"PART {p} ki script bahut chhoti hai, use detail maan ke khud script bana raha hu")
+            detail_parts.setdefault(str(p), lines)
+    print("DRIVE se pehla topic uthaya:", topic)
+    print(" script wale part:", sorted(script_parts.keys()), "detail wale part:", sorted(detail_parts.keys()))
     entries = entries[1:]
     write_file(TOPICS_F, "topics.txt", topics_fid, format_topics(entries))
 print("TOPIC:", topic, "PART NO:", part_no)
 
 file_lines = tod_lines(script_parts.get(str(part_no), []))
 use_file_script = script_theek(file_lines)
+detail_lines = detail_parts.get(str(part_no), [])
 if use_file_script:
-    print(f"FILE WALI SCRIPT CHALEGI, PART {part_no}, line:", len(file_lines), "shabd:", len(" ".join(file_lines).split()))
+    print(f"SCRIPT LIKHA THA, FILE WALI SCRIPT CHALEGI, PART {part_no}, line:", len(file_lines))
+elif detail_lines:
+    print(f"SCRIPT NAHI LIKHA, DETAIL MILI HAI PART {part_no}, usi se script bana raha hu:")
+    for line in detail_lines:
+        print("  detail:", line)
 else:
-    print("File wali script nahi mili ya bahut chhoti hai, Gemini khud banayega")
+    print("Na script mili na detail, Gemini khud dhund ke banayega")
 
 search_text = "" if use_file_script else (wiki_search(topic) if topic else "")
+detail_text = "\n".join(detail_lines)
 finish_line = "YE AAKHRI PART 5 HAI. Poori story yahi finish karo, poora jawab do, has_next false rakho." if part_no >= 5 else f"Story Part 5 me finish hogi. Is part ka jawab mat do, aakhir me aisa sawal chhodo ki log Part {part_no+1} mangein. has_next true rakho."
 scene_fmt = ",".join('{"text":"Hinglish me","text_hi":"Devanagari me","image_prompt":"deep detail English photo prompt","video_search":"2-3 English words","wiki_search":"asli English naam"}' for _ in range(7))
 
@@ -251,7 +271,9 @@ else:
 Topic: {topic}
 Ye PART {part_no} hai. {finish_line}
 Pichle part me bataya ja chuka hai, ye vishay dobara bilkul mat uthao: {covered if covered else "kuch nahi"}
-Search se mili asli jaankari, script isi par rakho:
+User ne is part ke liye ye detail di hai, script ISI detail par banao, isse bahar ki baat mat jodo:
+{detail_text if detail_text else "(detail nahi di, search wali jaankari use karo)"}
+Search se mili asli jaankari:
 {search_text if search_text else "(search me kuch nahi mila, pakki jaankari use karo)"}
 Sirf JSON do:
 {{"topic":"topic ka naam","title":"4-6 shabd ka shocking title Hinglish me","scenes":[{scene_fmt}],"has_next":true,"covered":"is part ka 2 line summary","caption":"caption 5-7 hashtag ke sath"}}
@@ -445,7 +467,7 @@ def archive_video(words, path):
 
 PHOTO_STYLE = (", photorealistic 3D render, octane render, ultra detailed textures, deep depth of field, "
                "foreground and background layers, volumetric light rays, bright glowing light in center, "
-               "well lit, dramatic atmosphere, rich vivid colors, sharp focus, National Geographic photography, "
+               "well lit, dramatic atmosphere, rich vivid colors, sharp focus, 【entity-National Geographic¦canonical_name=National Geographic】 photography, "
                "cinematic movie still, vertical portrait, no text, no watermark, no human face, "
                "not cartoon, not illustration, not dark, not black")
 
@@ -620,7 +642,8 @@ parts_done.sort(key=lambda p: p["part"])
 new_state = {"topic": final_topic if has_next else "", "part": part_no, "has_next": has_next,
              "covered": (covered + " " + data.get("covered",""))[-1500:] if has_next else "",
              "parts": parts_done if has_next else [],
-             "script_parts": script_parts if has_next else {}}
+             "script_parts": script_parts if has_next else {},
+             "detail_parts": detail_parts if has_next else {}}
 body = heading(final_topic) + "\n"
 for p in parts_done:
     body += f"\nPART {p['part']}  [BAN GAYA - {p['time']}]\n" + "-"*36 + "\n" + p["script"] + "\n\n\n"
