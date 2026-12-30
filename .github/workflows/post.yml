@@ -1,40 +1,45 @@
-name: Mystery Reel
+name: make-reel
 
 on:
-  schedule:
-    - cron: '30 3 * * *'
-    - cron: '30 13 * * *'
   workflow_dispatch:
+  schedule:
+    - cron: "30 4 * * *"
+    - cron: "30 13 * * *"
 
 jobs:
-  make-reel:
+  reel:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.11"
 
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: ffmpeg lagao
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu
 
-      - name: Install packages
-        run: pip install -r requirements.txt
+      - name: python wali cheezein lagao
+        run: pip install requests pillow edge-tts google-api-python-client google-auth
 
-      - name: Make reel
+      - name: reel banao
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-          IG_USER_ID: ${{ secrets.IG_USER_ID }}
-          GOOGLE_DRIVE_JSON: ${{ secrets.GOOGLE_DRIVE_JSON }}
           DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          GOOGLE_DRIVE_JSON: ${{ secrets.GOOGLE_DRIVE_JSON }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_TOKEN: ${{ secrets.CF_TOKEN }}
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_ID: ${{ secrets.IG_ID }}
         run: python main.py
 
-      - name: Save reel
-        if: always()
+      - name: reel save karo
         uses: actions/upload-artifact@v4
         with:
           name: reel
-          path: reel.mp4
-          if-no-files-found: ignore
+          path: |
+            reel.mp4
+            cover.jpg
+            caption.txt
