@@ -1,4 +1,4 @@
-name: make-reel
+name: Reel Banao Aur Post Karo
 
 on:
   workflow_dispatch:
@@ -6,13 +6,20 @@ on:
     - cron: "30 4 * * *"
     - cron: "30 13 * * *"
 
+permissions:
+  contents: write
+
 jobs:
   reel:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    timeout-minutes: 30
 
-      - uses: actions/setup-python@v5
+    steps:
+      - name: Code lao
+        uses: actions/checkout@v4
+
+      - name: Python lagao
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
@@ -21,21 +28,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu
 
-      - name: python wali cheezein lagao
+      - name: Library lagao
         run: pip install requests pillow edge-tts google-api-python-client google-auth
 
-      - name: reel banao
+      - name: Reel banao aur post karo
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
           GOOGLE_DRIVE_JSON: ${{ secrets.GOOGLE_DRIVE_JSON }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_TOKEN: ${{ secrets.CF_TOKEN }}
-          IG_TOKEN: ${{ secrets.IG_TOKEN }}
-          IG_ID: ${{ secrets.IG_ID }}
+          IG_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_ID: ${{ secrets.IG_USER_ID }}
         run: python main.py
 
-      - name: reel save karo
+      - name: Reel save karo
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: reel
@@ -43,3 +51,4 @@ jobs:
             reel.mp4
             cover.jpg
             caption.txt
+          if-no-files-found: warn
