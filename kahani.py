@@ -1,16 +1,20 @@
-# VERSION KAHANI-4 - ACHHI PHOTO CHECK, PARCHHAI, KAN, ZOOM, FAIL PAR BHI REEL
-import os, re, io, json, time, math, random, zipfile, subprocess, requests
+# VERSION KAHANI-8 - HAR NAAM TEENO JAGAH EK JAISA, PHOTO KA CLOUDFLARE BACKUP
+import os, re, io, json, time, math, base64, random, zipfile, subprocess, requests
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance, ImageStat
 
-GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
-DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
-FOLDER_ID = os.getenv("KAHANI_FOLDER_ID", "")
-TG_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN_KAHANI", "")
-TG_CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
+KAHANI_FOLDER_ID = os.getenv("KAHANI_FOLDER_ID", "")
+TELEGRAM_BOT_TOKEN_KAHANI = os.getenv("TELEGRAM_BOT_TOKEN_KAHANI", "")
+TG_CHAT_ID = os.getenv("TG_CHAT_ID", "")
+CF_ACCOUNT_ID = os.getenv("CF_ACCOUNT_ID", "")
+CF_TOKEN = os.getenv("CF_TOKEN", "")
 
 W, H, FPS = 720, 1280, 24
 STYLE = (", 2D flat cartoon animation style, vibrant colors, clean bold outlines, "
          "soft cinematic lighting, detailed, high quality, no text, no words, no watermark")
+MODELS = ["gemini-2.5-flash-lite", "gemini-3.1-flash-lite",
+          "gemini-2.5-flash", "gemini-3.5-flash-lite"]
 DEFAULT_TOPICS = [
     "Khargosh aur Kachhua | Kachhue ka pahlu",
     "Ramayana | Ravana ka pahlu",
@@ -24,40 +28,52 @@ DEFAULT_TOPICS = [
 
 def log(*a): print(*a, flush=True)
 
+def state_text(state):
+    return json.dumps(state, ensure_ascii=False, indent=2)
+
 # ---------- Telegram ----------
 def tg_text(msg):
-    if not TG_TOKEN or not TG_CHAT:
-        log("Telegram set nahi:", msg); return
+    if not TELEGRAM_BOT_TOKEN_KAHANI or not TG_CHAT_ID:
+        log("Telegram set nahi:", msg); return False
     for attempt in range(3):
         try:
-            r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-                              data={"chat_id": TG_CHAT, "text": msg}, timeout=20)
-            if r.status_code == 200: return
+            r = requests.post(
+                f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN_KAHANI}/sendMessage",
+                data={"chat_id": TG_CHAT_ID, "text": msg}, timeout=20)
+            if r.status_code == 200: return True
+            log("Telegram message fail", r.status_code, r.text[:150])
         except Exception as e:
             log("Telegram fail:", e)
         time.sleep(5)
+    return False
 
 def tg_video(path, caption):
-    for attempt in range(3):
-        try:
-            with open(path, "rb") as f:
-                r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendVideo",
-                                  data={"chat_id": TG_CHAT, "caption": caption[:1000],
-                                        "supports_streaming": "true"},
-                                  files={"video": f}, timeout=300)
-            log("Telegram video:", r.status_code, r.text[:200])
-            if r.status_code == 200: return
-        except Exception as e:
-            log("Telegram video fail:", e)
-        time.sleep(10)
-    raise RuntimeError("Telegram par video nahi gayi, 3 baar try kiya")
+    for tareeka in ("sendVideo", "sendDocument"):
+        for attempt in range(3):
+            try:
+                with open(path, "rb") as f:
+                    r = requests.post(
+                        f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN_KAHANI}/{tareeka}",
+                        data={"chat_id": TG_CHAT_ID, "caption": caption[:1000],
+                              "supports_streaming": "true"},
+                        files={"video" if tareeka == "sendVideo" else "document": f},
+                        timeout=300)
+                log("Telegram", tareeka, r.status_code)
+                if r.status_code == 200: return True
+                log(r.text[:200])
+            except Exception as e:
+                log("Telegram", tareeka, "fail:", e)
+            time.sleep(8)
+        log(tareeka, "se nahi gaya, dusra tareeka")
+    tg_text("Reel ban gayi thi lekin bhejni nahi gayi.\n" + caption)
+    return False
 
 # ---------- Drive ----------
 def drive():
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
     creds = service_account.Credentials.from_service_account_info(
-        json.loads(DRIVE_JSON), scopes=["https://www.googleapis.com/auth/drive"])
+        json.loads(GOOGLE_DRIVE_JSON), scopes=["https://www.googleapis.com/auth/drive"])
     return build("drive", "v3", credentials=creds)
 
 def d_list(svc, parent, name=None):
@@ -72,53 +88,59 @@ def d_folder(svc, parent, name):
                                     "parents": [parent]}, fields="id").execute()["id"]
 
 def d_read(svc, parent, name):
-    found = d_list(svc, parent, name)
-    if not found: return None, ""
-    return found[0]["id"], svc.files().get_media(
-        fileId=found[0]["id"]).execute().decode("utf-8", "ignore")
-
-def d_read_bytes(svc, parent, name):
-    found = d_list(svc, parent, name)
-    if not found: return None, b""
-    return found[0]["id"], svc.files().get_media(fileId=found[0]["id"]).execute()
+    try:
+        found = d_list(svc, parent, name)
+        if not found: return ""
+        return svc.files().get_media(fileId=found[0]["id"]).execute().decode("utf-8", "ignore")
+    except Exception as e:
+        log(name, "padh nahi paya, khali maan liya:", e); return ""
 
 def d_update(svc, file_id, data, mime):
     from googleapiclient.http import MediaInMemoryUpload
     last = None
     for attempt in range(3):
         try:
-            media = MediaInMemoryUpload(data, mimetype=mime)
-            svc.files().update(fileId=file_id, media_body=media).execute()
+            svc.files().update(fileId=file_id,
+                media_body=MediaInMemoryUpload(data, mimetype=mime)).execute()
             return
         except Exception as e:
-            last = e; log("Drive likhne me fail, dobara:", e); time.sleep(5)
+            last = e; time.sleep(5)
     raise last
 
 def d_write(svc, parent, name, text):
-    found = d_list(svc, parent, name)
-    if not found:
-        raise RuntimeError(f"{name} file Drive me nahi hai, pehle khali file banao")
-    d_update(svc, found[0]["id"], text.encode("utf-8"), "text/plain")
+    if not svc or not parent:
+        log(name, "save chhoda, Drive nahi hai"); return False
+    try:
+        found = d_list(svc, parent, name)
+        if not found:
+            log(name, "file hi nahi hai, save chhoda"); return False
+        d_update(svc, found[0]["id"], text.encode("utf-8"), "text/plain")
+        return True
+    except Exception as e:
+        log(name, "save nahi hua, aage badh raha hun:", e); return False
 
-# ---------- Photo ka bag ----------
 def slug(name):
     return re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_") or "photo"
 
 class Bag:
-    def __init__(self, svc, characters_dir):
-        self.svc = svc
-        self.file_id, data = d_read_bytes(svc, characters_dir, "characters.txt")
-        self.photos = {}
-        if not self.file_id:
-            log("characters.txt nahi mili, photo save nahi hogi")
-        elif data:
-            try:
+    def __init__(self, svc=None, characters_dir=None):
+        self.svc, self.file_id, self.photos = svc, None, {}
+        if not svc or not characters_dir:
+            log("Bag nahi hai, photo har baar nayi banegi"); return
+        try:
+            found = d_list(svc, characters_dir, "characters.txt")
+            if not found:
+                log("characters.txt nahi mili, photo save nahi hogi"); return
+            self.file_id = found[0]["id"]
+            data = svc.files().get_media(fileId=self.file_id).execute()
+            if data:
                 with zipfile.ZipFile(io.BytesIO(data)) as z:
                     for n in z.namelist():
                         self.photos[n] = z.read(n)
-                log("Bag me pehle se:", list(self.photos))
-            except Exception as e:
-                log("Bag khula nahi, khali se shuru:", e)
+            log("Bag me pehle se:", list(self.photos))
+        except Exception as e:
+            log("Bag khula nahi, khali bag chalega:", e)
+            self.photos = {}
 
     def get_bytes(self, key):
         data = self.photos.get(key)
@@ -127,13 +149,12 @@ class Bag:
 
     def put_bytes(self, key, data):
         self.photos[key] = data
-        if not self.file_id:
-            log("characters.txt nahi hai, save chhoda"); return
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            for n, d in self.photos.items():
-                z.writestr(n, d)
+        if not self.file_id: return
         try:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                for n, d in self.photos.items():
+                    z.writestr(n, d)
             d_update(self.svc, self.file_id, buf.getvalue(), "application/zip")
             log("Bag me save:", key)
         except Exception as e:
@@ -145,7 +166,7 @@ class Bag:
         try:
             return Image.open(io.BytesIO(data)).convert("RGBA")
         except Exception:
-            log("Bag wali photo kharab hai, nayi banegi:", key)
+            log("Bag wali photo kharab, nayi banegi:", key)
             self.photos.pop(key, None); return None
 
     def put_img(self, key, img):
@@ -154,32 +175,36 @@ class Bag:
 
 # ---------- Gemini ----------
 def gemini(prompt):
-    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
-           f"gemini-flash-latest:generateContent?key={GEMINI_KEY}")
-    for attempt in range(4):
-        try:
-            r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}],
-                                         "generationConfig": {"temperature": 0.8}}, timeout=120)
-            if r.status_code == 200:
-                return r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            log("Gemini fail", r.status_code, r.text[:200])
-        except Exception as e:
-            log("Gemini fail:", e)
-        time.sleep(10)
-    raise RuntimeError("Gemini nahi chala")
+    for chakkar in range(3):
+        for model in MODELS:
+            url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+                   f"{model}:generateContent?key={GEMINI_API_KEY}")
+            try:
+                r = requests.post(url, json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.85}}, timeout=60)
+                if r.status_code == 200:
+                    log("Script is model se aayi:", model)
+                    return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                log(model, "fail", r.status_code, r.text[:150])
+            except Exception as e:
+                log(model, "fail:", e)
+            time.sleep(4)
+        log(f"Saare model bheed me hain, chakkar {chakkar+1} ho gaya, ruk ke dobara")
+        time.sleep(40)
+    raise RuntimeError("Gemini ke saare model bheed me hain")
 
 def saaf_story(data, topic):
-    """Script aadhi adhuri aaye to khud theek karo, fail mat karo."""
     if not isinstance(data, dict): data = {}
     data["title"] = str(data.get("title") or topic.split("|")[0].strip())[:60]
-    parts = data.get("parts") or []
     saaf_parts = []
-    for part in parts[:4]:
+    for part in (data.get("parts") or [])[:4]:
         scenes = []
-        for sc in (part.get("scenes") or [])[:5]:
+        for sc in ((part or {}).get("scenes") or [])[:5]:
             if not isinstance(sc, dict): continue
+            if not str(sc.get("line") or "").strip(): continue
             scenes.append({
-                "line": str(sc.get("line") or "Fir kya hua, suno aage ki kahani."),
+                "line": str(sc["line"]).strip(),
                 "bg_name": str(sc.get("bg_name") or "jungle"),
                 "bg": str(sc.get("bg") or "green jungle with tall trees and sunlight"),
                 "char_name": str(sc.get("char_name") or "hero"),
@@ -189,85 +214,103 @@ def saaf_story(data, topic):
                         ("walk", "stand", "glow", "sad", "happy") else "stand",
             })
         if scenes: saaf_parts.append({"scenes": scenes})
-    if not saaf_parts:
-        raise RuntimeError("Script khali aayi")
+    if len(saaf_parts) < 2:
+        raise RuntimeError("Script aadhi aayi, dobara mang raha hun")
     data["parts"] = saaf_parts
     return data
 
 def make_story(topic):
     prompt = f"""Tum Hindi kahani likhne wale ho. Topic: {topic}
 Ye mashhoor kahani usi character ke doosre pahlu se sunani hai, jaise wo khud apni baat bata raha ho.
+Asli kahani ki ghatnayen rakho, lekin matlab aur ehsaas us character ki taraf se ho.
 Poori kahani ko 4 part me todo. Har part me 5 scene. Har scene ki boli jaane wali line
 Hindi Devanagari me ho, 12-18 shabd ki, aasan bhasha me.
 Har part ke aakhri scene me agle part ka suspense sawal ho. Aakhri part me kahani khatam ho
 aur ek seekh ho.
 Har scene ke liye English me ye do:
-- bg_name: jagah ka ek shabd ka English naam, jaise jungle, river, palace, village.
-  Ek hi jagah ka naam har baar bilkul ek jaisa likho.
-- bg: sirf jagah/background ka varnan, koi aadmi nahi. Ek hi jagah ka varnan har baar ek jaisa.
-- char_name: character ka ek shabd ka English naam. Ek hi character ka naam har baar ek jaisa.
-- char_desc: character ki shakal, kapde/rang/size. Har baar bilkul ek jaisa, shabd mat badlo.
+- bg_name: jagah ka ek shabd ka English naam. Ek hi jagah ka naam har baar ek jaisa.
+- bg: sirf jagah ka varnan, koi aadmi nahi. Ek hi jagah ka varnan har baar ek jaisa.
+- char_name: character ka ek shabd ka English naam. Har baar ek jaisa.
+- char_desc: character ki shakal, kapde/rang/size. Har baar bilkul ek jaisa.
 - char: character is scene me kya kar raha hai, peeche se ya side se, poora shareer
 Sirf JSON do, aur kuch nahi. Format:
 {{"title":"Hindi title","parts":[{{"scenes":[{{"line":"...","bg_name":"jungle","bg":"...","char_name":"rabbit","char_desc":"...","char":"...","move":"walk"}}]}}]}}
 move sirf inme se ek ho: walk, stand, glow, sad, happy"""
     last = None
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             text = re.sub(r"```json|```", "", gemini(prompt)).strip()
             return saaf_story(json.loads(text[text.find("{"):text.rfind("}") + 1]), topic)
         except Exception as e:
-            last = e; log("Script samajh nahi aayi, dobara mang raha hun:", e)
-    raise RuntimeError(f"Script nahi bani: {last}")
+            last = e; log("Script nahi bani:", e)
+    raise RuntimeError(f"Kahani nahi bani, topic wahi rahega, agli baar fir try hoga. ({last})")
 
-# ---------- Photo: banao, check karo, kharab ho to dusri ----------
+# ---------- Photo: pehle Pollinations, 402 aye to Cloudflare ----------
 def photo_theek(path, green=False):
     try:
-        img = Image.open(path).convert("RGB")
-        chhoti = img.resize((72, 128))
+        chhoti = Image.open(path).convert("RGB").resize((72, 128))
         stat = ImageStat.Stat(chhoti)
-        roshni = sum(stat.mean) / 3
-        farak = sum(stat.stddev) / 3
+        roshni, farak = sum(stat.mean) / 3, sum(stat.stddev) / 3
         if roshni < 18 or roshni > 242 or farak < 12:
-            log("Photo kharab aayi, roshni", round(roshni), "farak", round(farak))
+            log("Photo kharab, roshni", round(roshni), "farak", round(farak))
             return False
         if green:
             px = list(chhoti.getdata())
             hari = sum(1 for r, g, b in px if g > 90 and g > r * 1.35 and g > b * 1.35)
-            hissa = hari / len(px)
-            if hissa < 0.12 or hissa > 0.92:
-                log("Hari screen theek nahi, hissa", round(hissa, 2))
-                return False
+            if not 0.12 < hari / len(px) < 0.92:
+                log("Hari screen theek nahi"); return False
         return True
     except Exception as e:
         log("Photo check fail:", e); return False
 
+def cloudflare_photo(prompt, path, green=False):
+    if not CF_ACCOUNT_ID or not CF_TOKEN:
+        log("CF_ACCOUNT_ID ya CF_TOKEN nahi mila"); return False
+    url = (f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
+           "/ai/run/@cf/black-forest-labs/flux-1-schnell")
+    for attempt in range(2):
+        try:
+            r = requests.post(url, headers={"Authorization": f"Bearer {CF_TOKEN}"},
+                              json={"prompt": (prompt + STYLE)[:1900], "steps": 6},
+                              timeout=120)
+            if r.status_code == 200:
+                data = r.json().get("result", {}).get("image", "")
+                if data:
+                    open(path, "wb").write(base64.b64decode(data))
+                    if photo_theek(path, green):
+                        log("Photo Cloudflare se bani"); return True
+            else:
+                log("Cloudflare photo fail", r.status_code, r.text[:200])
+        except Exception as e:
+            log("Cloudflare photo fail:", e)
+        time.sleep(5)
+    return False
+
 def photo(prompt, path, seed, green=False):
     from urllib.parse import quote
     base = f"https://image.pollinations.ai/prompt/{quote(prompt + STYLE)}"
-    raste = [
-        f"{base}?width=720&height=1280&seed={seed}&nologo=true",
-        f"{base}?width=720&height=1280&seed={seed+1000}&nologo=true&model=flux",
-        f"{base}?width=720&height=1280&seed={seed+2000}&nologo=true&model=turbo",
-        f"{base}?width=720&height=1280&seed={seed+3000}&nologo=true",
-    ]
+    raste = [f"{base}?width=720&height=1280&seed={seed}&nologo=true",
+             f"{base}?width=720&height=1280&seed={seed+1000}&nologo=true&model=flux",
+             f"{base}?width=720&height=1280&seed={seed+2000}&nologo=true&model=turbo"]
     for i, url in enumerate(raste):
         try:
-            r = requests.get(url, timeout=180)
+            r = requests.get(url, timeout=120)
             if r.status_code == 200 and len(r.content) > 20000:
                 open(path, "wb").write(r.content)
                 if photo_theek(path, green):
                     if i: log(f"Photo {i+1}ve raste se bani")
                     return True
+            elif r.status_code == 402:
+                log("Pollinations paisa mang raha hai, Cloudflare par ja raha hun")
+                break
             else:
                 log("Photo nahi aayi, code", r.status_code)
         except Exception as e:
             log("Photo fail:", e)
-        time.sleep(6)
-    return False
+        time.sleep(5)
+    return cloudflare_photo(prompt, path, green)
 
 def rang_wala_bg(path, seed):
-    """Photo na bane to bhi reel na ruke, rang wala background khud banao."""
     rnd = random.Random(seed)
     upar = (rnd.randint(40, 90), rnd.randint(90, 150), rnd.randint(140, 200))
     neeche = (rnd.randint(30, 70), rnd.randint(90, 140), rnd.randint(40, 80))
@@ -294,11 +337,10 @@ def cut_green(path):
             r, g, b, a = px[x, y]
             if g > 90 and g > r * 1.35 and g > b * 1.35:
                 px[x, y] = (r, g, b, 0)
-            elif g > r and g > b:      # kinare ki hari jhalak saaf karo
+            elif g > r and g > b:
                 px[x, y] = (r, max(r, b), b, a)
-    alpha = img.split()[3].filter(ImageFilter.MinFilter(3)).filter(
-        ImageFilter.GaussianBlur(1))
-    img.putalpha(alpha)
+    img.putalpha(img.split()[3].filter(ImageFilter.MinFilter(3)).filter(
+        ImageFilter.GaussianBlur(1)))
     bbox = img.getbbox()
     return img.crop(bbox) if bbox else img
 
@@ -318,14 +360,12 @@ def bg_photo(sc, bag, seed, out_path):
 def character_photo(sc, story, bag, seed):
     name = sc.get("char_name") or slug(story.get("title", "character"))
     img = bag.get_img(slug(name) + ".png")
-    if img is not None:
-        return img
+    if img is not None: return img
     desc = sc.get("char_desc") or sc.get("char", "")
-    prompt = (desc + ", " + sc.get("char", "") +
-              ", full body, plain solid green background, chroma key green screen")
-    if not photo(prompt, "char_new.jpg", seed, green=True):
-        log("Character nahi bana, bina character chalega")
-        return None
+    if not photo(desc + ", " + sc.get("char", "") +
+                 ", full body, plain solid green background, chroma key green screen",
+                 "char_new.jpg", seed, green=True):
+        log("Character nahi bana, bina character chalega"); return None
     try:
         img = cut_green("char_new.jpg")
     except Exception as e:
@@ -333,27 +373,29 @@ def character_photo(sc, story, bag, seed):
     bag.put_img(slug(name) + ".png", img)
     return img
 
-# ---------- Voice aur music ----------
+# ---------- Awaaz ----------
 def duration(path):
-    out = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
-        "format=duration", "-of", "csv=p=0", path]).decode().strip()
-    return float(out)
+    return float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+        "format=duration", "-of", "csv=p=0", path]).decode().strip())
 
 def voice(text, path):
-    koshish = [("hi-IN-SwaraNeural", "-10Hz", "-5%"),
-               ("hi-IN-SwaraNeural", "-5Hz", "-8%"),
-               ("hi-IN-MadhurNeural", "-10Hz", "-5%")]
-    last = None
-    for awaaz, pitch, rate in koshish:
+    for awaaz, pitch, rate in [("hi-IN-SwaraNeural", "-10Hz", "-5%"),
+                               ("hi-IN-SwaraNeural", "-5Hz", "-8%"),
+                               ("hi-IN-MadhurNeural", "-10Hz", "-5%")]:
         try:
             subprocess.run(["edge-tts", "--voice", awaaz, "--pitch=" + pitch,
                             "--rate=" + rate, "--text", text,
-                            "--write-media", path], check=True, timeout=180)
+                            "--write-media", path], check=True, timeout=120)
             if os.path.getsize(path) > 3000:
                 return max(2.5, duration(path))
         except Exception as e:
-            last = e; log("Awaaz fail, dusri try:", e); time.sleep(4)
-    raise RuntimeError(f"Awaaz nahi bani: {last}")
+            log("Awaaz fail, dusri try:", e); time.sleep(4)
+    secs = max(3.0, len(text.split()) * 0.45)
+    log("Awaaz nahi bani, khamoshi wala scene", secs, "second")
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+                    "-t", str(secs), "-c:a", "libmp3lame", path], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return secs
 
 def make_music(path="music.wav"):
     try:
@@ -367,21 +409,21 @@ def make_music(path="music.wav"):
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return path
     except Exception as e:
-        log("Music nahi bana, bina music chalega:", e)
-        return None
+        log("Music nahi bana, bina music chalega:", e); return None
 
 # ---------- Frame ----------
 def font(size):
     for p in ["/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
+              "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
               "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]:
-        if os.path.exists(p): return ImageFont.truetype(p, size)
+        if os.path.exists(p):
+            try: return ImageFont.truetype(p, size)
+            except Exception: pass
     return ImageFont.load_default()
 
 def kinare_kaale():
-    """Kinaro par halki kaalima, beech me roshni."""
     chhota = Image.new("L", (90, 160), 0)
-    d = ImageDraw.Draw(chhota)
-    d.ellipse([-25, -45, 115, 205], fill=255)
+    ImageDraw.Draw(chhota).ellipse([-25, -45, 115, 205], fill=255)
     mask = chhota.resize((W, H)).filter(ImageFilter.GaussianBlur(60))
     kaala = Image.new("RGBA", (W, H), (0, 0, 0, 110))
     kaala.putalpha(mask.point(lambda a: 110 - int(a * 110 / 255)))
@@ -397,31 +439,25 @@ def subtitle_lines(line, fnt):
         w = naap.textlength(word, font=fnt)
         if cur and width + space + w > W - 80:
             lines.append(cur); cur, width = [], 0
-        cur.append((idx, word, w))
-        width += (space if len(cur) > 1 else 0) + w
+        cur.append((idx, word, w)); width += (space if len(cur) > 1 else 0) + w
     if cur: lines.append(cur)
     return line.split(), lines, space
 
 def scene_frames(bg_path, char_img, line, title, part_no, seconds, move,
                  out_raw, scene_no=0):
     bg = Image.open(bg_path).convert("RGB")
-    bg = ImageEnhance.Color(bg).enhance(1.18)
-    bg = ImageEnhance.Contrast(bg).enhance(1.06)
-    bg = ImageEnhance.Sharpness(bg).enhance(1.25)
+    bg = ImageEnhance.Sharpness(ImageEnhance.Contrast(
+        ImageEnhance.Color(bg).enhance(1.18)).enhance(1.06)).enhance(1.25)
     bg = bg.resize((int(W * 1.4), int(H * 1.4)))
-
     base_char = None
     if char_img is not None:
-        cw = int(W * 0.72)
-        ch = int(char_img.height * cw / char_img.width)
+        cw = int(W * 0.72); ch = int(char_img.height * cw / char_img.width)
         if ch > int(H * 0.58):
             ch = int(H * 0.58); cw = int(char_img.width * ch / char_img.height)
         base_char = char_img.resize((cw, ch))
-
     rnd = random.Random(scene_no * 77 + part_no)
     kan = [(rnd.uniform(0, W), rnd.uniform(0, H), rnd.uniform(2, 5),
             rnd.uniform(8, 26), rnd.uniform(0, 6.28)) for _ in range(42)]
-
     total = int(seconds * FPS)
     proc = subprocess.Popen(["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
         "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-an", "-c:v", "libx264",
@@ -429,32 +465,24 @@ def scene_frames(bg_path, char_img, line, title, part_no, seconds, move,
         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     f_title, f_part, f_sub = font(40), font(34), font(38)
     words, lines, space = subtitle_lines(line, f_sub)
-    weights = [len(w) + 1 for w in words]
-    total_w = sum(weights) or 1
+    weights = [len(w) + 1 for w in words]; total_w = sum(weights) or 1
     starts, acc = [], 0
     for wt in weights:
         starts.append(acc / total_w); acc += wt
     zoom_paas = (scene_no % 2 == 0)
-
     for i in range(total):
-        t = i / max(1, total - 1)
-        samay = i / FPS
-        # Camera: kabhi paas, kabhi door, sath me halka side
+        t = i / max(1, total - 1); samay = i / FPS
         bada = 1.22 - 0.22 * t if zoom_paas else 1.0 + 0.22 * t
         cw, ch = int(W * bada), int(H * bada)
         x = int((bg.width - cw) * (t if zoom_paas else 1 - t))
         y = int((bg.height - ch) * 0.45)
         frame = bg.crop((x, y, x + cw, y + ch)).resize((W, H)).convert("RGBA")
-
-        # Hawa me udte kan
         d = ImageDraw.Draw(frame, "RGBA")
         for kx, ky, size, speed, phase in kan:
             py = (ky - samay * speed) % H
             px_ = kx + 18 * math.sin(samay * 0.7 + phase)
-            chamak = int(70 + 60 * abs(math.sin(samay + phase)))
             d.ellipse([px_, py, px_ + size, py + size],
-                      fill=(255, 240, 190, chamak))
-
+                      fill=(255, 240, 190, int(70 + 60 * abs(math.sin(samay + phase)))))
         if base_char is not None:
             saans = 1 + 0.015 * math.sin(samay * 2 * math.pi * 0.8)
             c = base_char.resize((int(base_char.width * saans),
@@ -475,10 +503,9 @@ def scene_frames(bg_path, char_img, line, title, part_no, seconds, move,
                 bob = int(16 * abs(math.sin(samay * 2 * math.pi * 3)))
             cy = H - c.height - 215 - bob
             if move == "sad": cy += int(25 * t)
-            # Parchhai, taaki character chipka na lage
             parchhai = Image.new("RGBA", (c.width, 46), (0, 0, 0, 0))
-            ImageDraw.Draw(parchhai).ellipse(
-                [10, 6, c.width - 10, 40], fill=(0, 0, 0, 120))
+            ImageDraw.Draw(parchhai).ellipse([10, 6, c.width - 10, 40],
+                                             fill=(0, 0, 0, 120))
             parchhai = parchhai.filter(ImageFilter.GaussianBlur(10))
             frame.paste(parchhai, (cx, H - 228), parchhai)
             if move == "glow":
@@ -487,38 +514,49 @@ def scene_frames(bg_path, char_img, line, title, part_no, seconds, move,
                               .point(lambda a: int(a * abs(t - 0.5) * 1.6)))
                 frame.paste(glow, (cx, cy), glow)
             frame.paste(c, (cx, cy), c)
-
         frame.alpha_composite(KAALIMA)
         d = ImageDraw.Draw(frame, "RGBA")
-        # Title upar se sarak ke aye
         ty = int(-120 + 120 * min(1, t * 6))
         d.rectangle([0, ty, W, ty + 120], fill=(0, 0, 0, 140))
         d.text((24, ty + 34), title[:34], font=f_title, fill=(255, 215, 90))
-        label = f"PART {part_no}"
-        tw = d.textlength(label, font=f_part)
+        label = f"PART {part_no}"; tw = d.textlength(label, font=f_part)
         d.rounded_rectangle([W - tw - 44, 128, W - 18, 186], 14, fill=(200, 30, 30, 235))
         d.text((W - tw - 31, 138), label, font=f_part, fill=(255, 255, 255))
-
         abhi = 0
         for idx, s in enumerate(starts):
             if t >= s: abhi = idx
         box_h = 64 + len(lines) * 52
-        d.rounded_rectangle([14, H - box_h - 12, W - 14, H - 14], 22,
-                            fill=(0, 0, 0, 170))
+        d.rounded_rectangle([14, H - box_h - 12, W - 14, H - 14], 22, fill=(0, 0, 0, 170))
         for j, ln in enumerate(lines):
             line_w = sum(w for _, _, w in ln) + space * (len(ln) - 1)
             cx = (W - line_w) / 2
             for idx, word, w in ln:
-                rang = (255, 215, 60) if idx == abhi else (255, 255, 255)
-                d.text((cx, H - box_h + 22 + j * 52), word, font=f_sub, fill=rang)
+                d.text((cx, H - box_h + 22 + j * 52), word, font=f_sub,
+                       fill=(255, 215, 60) if idx == abhi else (255, 255, 255))
                 cx += w + space
         proc.stdin.write(frame.convert("RGB").tobytes())
     proc.stdin.close(); proc.wait()
     if proc.returncode != 0:
         raise RuntimeError("Scene ka video nahi bana")
 
+def photo_wala_scene(bg_path, line, title, part_no, seconds, out_raw):
+    log("Photo wala scene bana raha hun")
+    img = Image.open(bg_path).convert("RGB").resize((W, H))
+    d = ImageDraw.Draw(img, "RGBA")
+    d.rectangle([0, 0, W, 120], fill=(0, 0, 0, 140))
+    d.text((24, 34), title[:34], font=font(40), fill=(255, 215, 90))
+    d.rectangle([0, H - 220, W, H], fill=(0, 0, 0, 170))
+    shabdon = line.split()
+    for j in range(0, len(shabdon), 4):
+        d.text((36, H - 190 + (j // 4) * 52), " ".join(shabdon[j:j+4]),
+               font=font(38), fill=(255, 255, 255))
+    img.save("poster.jpg")
+    subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", "poster.jpg",
+                    "-t", str(seconds), "-r", str(FPS), "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", out_raw], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
 def jodo(clips, out="reel.mp4"):
-    """Fade se jodo, na ho to seedha jod do. Reel rukni nahi chahiye."""
     if len(clips) == 1:
         subprocess.run(["ffmpeg", "-y", "-i", clips[0], "-c", "copy", out],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -537,17 +575,50 @@ def jodo(clips, out="reel.mp4"):
         cmd += ["-filter_complex", ";".join(parts), "-map", f"[{vlabel}]",
                 "-map", f"[{alabel}]", "-c:v", "libx264", "-preset", "veryfast",
                 "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", out]
-        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return out
     except Exception as e:
         log("Fade se nahi juda, seedha jod raha hun:", e)
-        open("list.txt", "w").write("\n".join(f"file '{c}'" for c in clips))
-        subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                        "-pix_fmt", "yuv420p", "-c:a", "aac", out], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return out
+    open("list.txt", "w").write("\n".join(f"file '{c}'" for c in clips))
+    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", out], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return out
+
+def ek_scene(sc, story, part_no, bag, music, i):
+    seed = random.randint(1, 99999)
+    bg_path = f"bg{i}.jpg"
+    bg_photo(sc, bag, seed, bg_path)
+    char_img = character_photo(sc, story, bag, seed + 7)
+    audio = f"a{i}.mp3"
+    secs = voice(sc["line"], audio) + 0.4
+    raw = f"s{i}.mp4"
+    try:
+        scene_frames(bg_path, char_img, sc["line"], story["title"], part_no,
+                     secs, sc.get("move", "stand"), raw, scene_no=i)
+    except Exception as e:
+        log("Hilne wala scene fail:", e)
+        photo_wala_scene(bg_path, sc["line"], story["title"], part_no, secs, raw)
+    clip = f"c{i}.mp4"
+    koshish = []
+    if music:
+        koshish.append(["ffmpeg", "-y", "-i", raw, "-i", audio,
+            "-stream_loop", "-1", "-i", music, "-filter_complex",
+            f"[1:a]loudnorm,volume=1.0[v];[2:a]volume=0.045,atrim=0:{secs:.2f}[m];"
+            "[v][m]amix=inputs=2:duration=first[aout]",
+            "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac",
+            "-t", f"{secs:.2f}", clip])
+    koshish.append(["ffmpeg", "-y", "-i", raw, "-i", audio, "-c:v", "copy",
+                    "-c:a", "aac", "-t", f"{secs:.2f}", clip])
+    for cmd in koshish:
+        try:
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            return clip
+        except Exception as e:
+            log("Scene jodne me fail, dusra tareeka:", e)
+    raise RuntimeError("Scene bilkul nahi bana")
 
 def make_reel(story, part_no, bag):
     scenes = story["parts"][part_no - 1]["scenes"]
@@ -555,95 +626,98 @@ def make_reel(story, part_no, bag):
     clips = []
     for i, sc in enumerate(scenes):
         log(f"Scene {i+1}/{len(scenes)}:", sc["line"][:50])
-        seed = random.randint(1, 99999)
-        bg_path = f"bg{i}.jpg"
-        bg_photo(sc, bag, seed, bg_path)
-        char_img = character_photo(sc, story, bag, seed + 7)
-        audio = f"a{i}.mp3"
-        secs = voice(sc["line"], audio) + 0.4
-        raw = f"s{i}.mp4"
-        scene_frames(bg_path, char_img, sc["line"], story["title"], part_no,
-                     secs, sc.get("move", "stand"), raw, scene_no=i)
-        clip = f"c{i}.mp4"
-        if music:
-            subprocess.run(["ffmpeg", "-y", "-i", raw, "-i", audio,
-                "-stream_loop", "-1", "-i", music,
-                "-filter_complex",
-                f"[1:a]loudnorm,volume=1.0[v];[2:a]volume=0.045,atrim=0:{secs:.2f}[m];"
-                "[v][m]amix=inputs=2:duration=first[aout]",
-                "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac",
-                "-t", f"{secs:.2f}", clip], check=True,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            subprocess.run(["ffmpeg", "-y", "-i", raw, "-i", audio,
-                "-filter_complex", "[1:a]loudnorm[aout]",
-                "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac",
-                "-t", f"{secs:.2f}", clip], check=True,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        clips.append(clip)
+        try:
+            clips.append(ek_scene(sc, story, part_no, bag, music, i))
+        except Exception as e:
+            log(f"Scene {i+1} chhod diya, baki se reel banegi:", e)
+    if not clips:
+        raise RuntimeError("Ek bhi scene nahi bana")
     return jodo(clips)
 
 # ---------- Main ----------
 def main():
-    for name, val in [("GEMINI_API_KEY", GEMINI_KEY), ("GOOGLE_DRIVE_JSON", DRIVE_JSON),
-                      ("KAHANI_FOLDER_ID", FOLDER_ID),
-                      ("TELEGRAM_BOT_TOKEN_KAHANI", TG_TOKEN), ("TELEGRAM_CHAT_ID", TG_CHAT)]:
+    for name, val in [("GEMINI_API_KEY", GEMINI_API_KEY),
+                      ("GOOGLE_DRIVE_JSON", GOOGLE_DRIVE_JSON),
+                      ("KAHANI_FOLDER_ID", KAHANI_FOLDER_ID),
+                      ("TELEGRAM_BOT_TOKEN_KAHANI", TELEGRAM_BOT_TOKEN_KAHANI),
+                      ("TG_CHAT_ID", TG_CHAT_ID),
+                      ("CF_ACCOUNT_ID", CF_ACCOUNT_ID), ("CF_TOKEN", CF_TOKEN)]:
         log(name, "mila:", bool(val))
-        if not val: raise RuntimeError(f"Secret nahi mila: {name}")
+    if not TELEGRAM_BOT_TOKEN_KAHANI or not TG_CHAT_ID:
+        raise RuntimeError("Telegram ka secret nahi mila")
 
-    svc = drive()
-    topics_dir = d_folder(svc, FOLDER_ID, "topics")
-    ongoing_dir = d_folder(svc, FOLDER_ID, "ongoing")
-    done_dir = d_folder(svc, FOLDER_ID, "ho_gaya")
-    characters_dir = d_folder(svc, FOLDER_ID, "characters")
-    bag = Bag(svc, characters_dir)
+    svc = topics_dir = ongoing_dir = done_dir = None
+    bag = Bag()
+    topics_text = series_text = done_text = ""
+    try:
+        svc = drive()
+        topics_dir = d_folder(svc, KAHANI_FOLDER_ID, "topics")
+        ongoing_dir = d_folder(svc, KAHANI_FOLDER_ID, "ongoing")
+        done_dir = d_folder(svc, KAHANI_FOLDER_ID, "ho_gaya")
+        bag = Bag(svc, d_folder(svc, KAHANI_FOLDER_ID, "characters"))
+        topics_text = d_read(svc, topics_dir, "topics.txt")
+        series_text = d_read(svc, ongoing_dir, "series.txt")
+        done_text = d_read(svc, done_dir, "ho_gaya_topics.txt")
+    except Exception as e:
+        log("Drive nahi khula, bina Drive ke chalega:", e)
+        svc = None
 
-    _, topics_text = d_read(svc, topics_dir, "topics.txt")
     if not topics_text.strip():
         topics_text = "\n\n".join(DEFAULT_TOPICS)
         d_write(svc, topics_dir, "topics.txt", topics_text)
-    _, series_text = d_read(svc, ongoing_dir, "series.txt")
-    _, done_text = d_read(svc, done_dir, "ho_gaya_topics.txt")
 
     state = None
     if series_text.strip():
-        try: state = json.loads(series_text)
-        except Exception: state = None
-    if state:
-        state["story"] = saaf_story(state["story"], state["topic"])
+        try:
+            state = json.loads(series_text)
+            state["story"] = saaf_story(state["story"], state["topic"])
+            state["part"] = int(state.get("part") or 1)
+            if not isinstance(state.get("ho_gaye_part"), list):
+                state["ho_gaye_part"] = list(range(1, state["part"]))
+        except Exception as e:
+            log("Purani series kharab hai, nayi shuru:", e)
+            state = None
 
     if not state:
         topics = [t.strip() for t in topics_text.splitlines() if t.strip()]
         done_names = done_text.lower()
-        topics = [t for t in topics if t.split("|")[0].strip().lower() not in done_names] or topics
+        topics = [t for t in topics
+                  if t.split("|")[0].strip().lower() not in done_names] or topics
         topic = topics[0]
         log("Naya topic:", topic)
-        tg_text(f"Nayi kahani shuru: {topic}\nScript ban rahi hai...")
-        story = make_story(topic)
-        state = {"topic": topic, "part": 1, "story": story}
-        d_write(svc, ongoing_dir, "series.txt", json.dumps(state, ensure_ascii=False))
+        tg_text(f"Nayi kahani shuru: {topic}\nGemini script bana raha hai...")
+        state = {"topic": topic, "ho_gaye_part": [], "part": 1,
+                 "story": make_story(topic)}
+        d_write(svc, ongoing_dir, "series.txt", state_text(state))
 
-    story, part = state["story"], state["part"]
+    story = state["story"]
     total = len(story["parts"])
-    part = min(part, total)
-    log(f"{story['title']} - Part {part}/{total}")
+    part = min(max(1, state["part"]), total)
+    log(f"{story['title']} - Part {part}/{total}, ho gaye:", state["ho_gaye_part"])
     reel = make_reel(story, part, bag)
     caption = f"{story['title']} | Part {part}/{total}\n{state['topic']}"
     if part < total:
         caption += f"\nAgla part kal. Part {part+1} dekhna hai to comment karo."
-    tg_video(reel, caption)
+    gaya = tg_video(reel, caption)
 
+    if not gaya:
+        log("Reel bhejni nahi gayi, part aage nahi badhaya")
+        return
+    if part not in state["ho_gaye_part"]:
+        state["ho_gaye_part"].append(part)
     if part >= total:
         stamp = time.strftime("%Y-%m-%d %H:%M")
         d_write(svc, done_dir, "ho_gaya_topics.txt",
                 (done_text + f"\n{state['topic']} | BAN GAYA {stamp}\n").strip() + "\n")
         d_write(svc, ongoing_dir, "series.txt", "")
-        rest = [t for t in topics_text.splitlines() if t.strip() and t.strip() != state["topic"]]
+        rest = [t for t in topics_text.splitlines()
+                if t.strip() and t.strip() != state["topic"]]
         d_write(svc, topics_dir, "topics.txt", "\n\n".join(rest))
         tg_text(f"Kahani poori ho gayi: {story['title']}\nAgli baar naya topic chalega.")
     else:
         state["part"] = part + 1
-        d_write(svc, ongoing_dir, "series.txt", json.dumps(state, ensure_ascii=False))
+        d_write(svc, ongoing_dir, "series.txt", state_text(state))
+        log("Part", part, "ho gaya. Ho gaye part:", state["ho_gaye_part"])
     log("Ho gaya")
 
 if __name__ == "__main__":
@@ -651,5 +725,5 @@ if __name__ == "__main__":
         main()
     except Exception as e:
         log("FAIL:", e)
-        tg_text(f"Kahani reel fail ho gayi:\n{e}")
+        tg_text(f"Kahani reel is baar nahi bani:\n{e}")
         raise
