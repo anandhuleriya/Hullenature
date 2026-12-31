@@ -1,4 +1,4 @@
-# VERSION 70 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
+# VERSION 71 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
 import os, re, json, time, random, subprocess, requests
 from PIL import Image, ImageDraw
 
@@ -25,7 +25,7 @@ DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "")
 GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
 
 HEADERS = {"User-Agent": "HulleNatureReel/1.0 (educational reels; contact via GitHub)"}
-print("VERSION 70 EK SCRIPT 4 PART + TELEGRAM JAWAB")
+print("VERSION 71 EK SCRIPT 4 PART + TELEGRAM JAWAB")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -165,7 +165,8 @@ def get_series():
     for k in sorted(parts):
         print(f"PART {k} BAN GAYA hai:", k in done)
     print("ABHI BANNA HAI wale part:", pending)
-    if done != list(range(1, len(done) + 1)) or (done and pending[0] != done[-1] + 1):
+    bad = bool(done) and (done != list(range(done[0], done[-1] + 1)) or pending[0] != done[-1] + 1)
+    if bad:
         notify(f"RUK GAYA! {topic} ka Part hisaab galat hai. BAN GAYA: {done}, bache: {pending}. Reel nahi banayi.")
         raise SystemExit("Part ka hisaab galat hai, ruk gaya")
     part = pending[0]
