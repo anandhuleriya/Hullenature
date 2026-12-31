@@ -1,4 +1,4 @@
-# VERSION 69 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
+# VERSION 70 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
 import os, re, json, time, random, subprocess, requests
 from PIL import Image, ImageDraw
 
@@ -25,7 +25,7 @@ DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "")
 GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
 
 HEADERS = {"User-Agent": "HulleNatureReel/1.0 (educational reels; contact via GitHub)"}
-print("VERSION 69 EK SCRIPT 4 PART + TELEGRAM JAWAB")
+print("VERSION 70 EK SCRIPT 4 PART + TELEGRAM JAWAB")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -464,7 +464,7 @@ def make_clip(i, scene, seconds):
     if got_video:
         print(f"Scene {i+1} ASLI VIDEO lag gayi")
         src = raw
-        vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30"
+        vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,format=yuv420p"
         cmd = ["ffmpeg", "-y", "-stream_loop", "-1", "-i", src, "-t", str(seconds),
                "-vf", vf, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", clip]
     else:
@@ -482,7 +482,7 @@ def make_clip(i, scene, seconds):
             color_background(frame)
         print(f"Scene {i+1} PHOTO lag gayi")
         cmd = ["ffmpeg", "-y", "-loop", "1", "-i", frame, "-t", str(seconds),
-               "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,zoompan=z='min(zoom+0.0015,1.15)':d=1:s=1080x1920",
+               "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,format=yuv420p,zoompan=z='min(zoom+0.0015,1.15)':d=1:s=1080x1920",
                "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", clip]
     subprocess.run(cmd, check=True, capture_output=True)
     return clip
@@ -589,7 +589,8 @@ def main():
         inputs += ["-i", c]
     inputs += ["-i", "voice.mp3"]
     n = len(clips)
-    concat = "".join(f"[{i}:v]" for i in range(n)) + f"concat=n={n}:v=1:a=0,ass=subs.ass[v]"
+    norm = "".join(f"[{i}:v]fps=30,setsar=1,format=yuv420p[v{i}];" for i in range(n))
+    concat = norm + "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0,ass=subs.ass[v]"
     # AUDIO FIX: 24000 Hz ki jagah 48000 Hz stereo, yahi post fail ki wajah thi
     cmd = ["ffmpeg", "-y"] + inputs + [
         "-filter_complex", concat,
@@ -597,7 +598,11 @@ def main():
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30",
         "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart", "-shortest", "reel.mp4"]
-    subprocess.run(cmd, check=True)
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        print("FFMPEG FAIL:", r.stderr[-1500:])
+        notify(f"RUK GAYA! {topic} PART {part} jodne me fail hua. Log dekho.")
+        raise SystemExit("reel jodne me fail")
     print("reel.mp4 ban gaya")
     subprocess.run(["ffmpeg", "-y", "-i", "reel.mp4", "-frames:v", "1", "cover.jpg"],
                    capture_output=True)
