@@ -1,4 +1,4 @@
-# VERSION 75 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
+# VERSION 76 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
 import os, re, json, time, random, subprocess, requests
 from PIL import Image, ImageDraw
 
@@ -25,7 +25,7 @@ DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "")
 GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
 
 HEADERS = {"User-Agent": "HulleNatureReel/1.0 (educational reels; contact via GitHub)"}
-print("VERSION 75 EK SCRIPT 4 PART + TELEGRAM JAWAB")
+print("VERSION 76 EK SCRIPT 4 PART + TELEGRAM JAWAB")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -668,12 +668,35 @@ def main():
         "-map", "[v]", "-map", f"{n}:a",
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30", "-crf", "24", "-preset", "medium", "-maxrate", "2500k", "-bufsize", "5000k", "-profile:v", "high", "-level", "4.1", "-g", "60", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
         "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
-        "-movflags", "+faststart", "-shortest", "reel.mp4"]
+        "-movflags", "+faststart", "-t", str(total), "reel_kachhi.mp4"]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         print("FFMPEG FAIL:", r.stderr[-1500:])
         notify(f"RUK GAYA! {topic} PART {part} jodne me fail hua. Log dekho.")
         raise SystemExit("reel jodne me fail")
+
+    # Reel ko ek baar aur saaf karke banao
+    cmd2 = ["ffmpeg", "-y", "-i", "reel_kachhi.mp4",
+        "-vf", "scale=1080:1920,fps=30,setsar=1,format=yuv420p",
+        "-c:v", "libx264", "-profile:v", "high", "-level", "4.1",
+        "-crf", "23", "-preset", "medium", "-maxrate", "3000k", "-bufsize", "6000k",
+        "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+        "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+        "-video_track_timescale", "30000", "-avoid_negative_ts", "make_zero",
+        "-movflags", "+faststart", "reel.mp4"]
+    r2 = subprocess.run(cmd2, capture_output=True, text=True)
+    if r2.returncode != 0:
+        print("SAAF KARNA FAIL:", r2.stderr[-1000:])
+        os.rename("reel_kachhi.mp4", "reel.mp4")
+    else:
+        print("Reel saaf ho gayi")
+    # Reel ki jaankari log me
+    pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+        "stream=codec_name,width,height,r_frame_rate,sample_rate,channels",
+        "-show_entries", "format=duration,size", "-of", "default=noprint_wrappers=1", "reel.mp4"],
+        capture_output=True, text=True)
+    print("REEL JAANKARI:\n", pr.stdout)
     print("reel.mp4 ban gaya")
     subprocess.run(["ffmpeg", "-y", "-i", "reel.mp4", "-frames:v", "1", "cover.jpg"],
                    capture_output=True)
