@@ -1,4 +1,4 @@
-# VERSION 71 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
+# VERSION 72 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
 import os, re, json, time, random, subprocess, requests
 from PIL import Image, ImageDraw
 
@@ -25,7 +25,7 @@ DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "")
 GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
 
 HEADERS = {"User-Agent": "HulleNatureReel/1.0 (educational reels; contact via GitHub)"}
-print("VERSION 71 EK SCRIPT 4 PART + TELEGRAM JAWAB")
+print("VERSION 72 EK SCRIPT 4 PART + TELEGRAM JAWAB")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -530,7 +530,7 @@ def post_instagram(caption):
         with open("reel.mp4", "rb") as f:
             up = requests.post(uri, headers={
                 "Authorization": f"OAuth {IG_TOKEN}", "offset": "0",
-                "file_size": str(size)}, data=f, timeout=300)
+                "file_size": str(size), "Content-Type": "application/octet-stream"}, data=f, timeout=300)
         print("Step 2 upload jawab:", up.status_code, up.text[:300])
         if up.status_code not in (200, 201):
             print("Upload fail, naya container bana ke dobara try karunga")
@@ -596,7 +596,7 @@ def main():
     cmd = ["ffmpeg", "-y"] + inputs + [
         "-filter_complex", concat,
         "-map", "[v]", "-map", f"{n}:a",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30", "-crf", "24", "-preset", "medium", "-maxrate", "2500k", "-bufsize", "5000k",
         "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart", "-shortest", "reel.mp4"]
     r = subprocess.run(cmd, capture_output=True, text=True)
