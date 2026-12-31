@@ -1,5 +1,5 @@
-# VERSION KAHANI-1 - 2D ANIMATION STORY, DOOSRA PAHLU, TELEGRAM PAR REEL
-import os, re, json, time, random, subprocess, textwrap, requests
+# VERSION KAHANI-2 - CHARACTER PHOTO SAVE + REUSE, DOOSRA PAHLU, TELEGRAM PAR REEL
+import os, re, io, json, time, random, zipfile, subprocess, textwrap, requests
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -69,14 +69,67 @@ def d_read(svc, parent, name):
     data = svc.files().get_media(fileId=found[0]["id"]).execute()
     return found[0]["id"], data.decode("utf-8", "ignore")
 
-def d_write(svc, parent, name, text):
-    from googleapiclient.http import MediaInMemoryUpload
-    media = MediaInMemoryUpload(text.encode("utf-8"), mimetype="text/plain")
+def d_read_bytes(svc, parent, name):
     found = d_list(svc, parent, name)
-    if found:
-        svc.files().update(fileId=found[0]["id"], media_body=media).execute()
-    else:
-        svc.files().create(body={"name": name, "parents": [parent]}, media_body=media).execute()
+    if not found: return None, b""
+    return found[0]["id"], svc.files().get_media(fileId=found[0]["id"]).execute()
+
+def d_write(svc, parent, name, text):
+    # Nayi file robot nahi bana sakta (quota), sirf purani edit hogi
+    from googleapiclient.http import MediaInMemoryUpload
+    found = d_list(svc, parent, name)
+    if not found:
+        raise RuntimeError(f"{name} file Drive me nahi hai, pehle khali file banao")
+    media = MediaInMemoryUpload(text.encode("utf-8"), mimetype="text/plain")
+    svc.files().update(fileId=found[0]["id"], media_body=media).execute()
+
+def d_update_bytes(svc, file_id, data):
+    from googleapiclient.http import MediaInMemoryUpload
+    media = MediaInMemoryUpload(data, mimetype="application/zip")
+    svc.files().update(fileId=file_id, media_body=media).execute()
+
+# ---------- Character photo ka bag (characters.txt ke andar zip) ----------
+def slug(name):
+    s = re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")
+    return s or "character"
+
+class CharCache:
+    def __init__(self, svc, characters_dir):
+        self.svc = svc
+        self.file_id, data = d_read_bytes(svc, characters_dir, "characters.txt")
+        self.photos = {}
+        if not self.file_id:
+            log("characters.txt nahi mili, photo save nahi hogi")
+        elif data:
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as z:
+                    for n in z.namelist():
+                        self.photos[n] = z.read(n)
+                log("Bag me pehle se photo:", list(self.photos))
+            except Exception as e:
+                log("Bag khula nahi, khali se shuru:", e)
+
+    def get(self, name):
+        data = self.photos.get(slug(name) + ".png")
+        if not data: return None
+        log("Character bag se mila:", name)
+        return Image.open(io.BytesIO(data)).convert("RGBA")
+
+    def put(self, name, img):
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        self.photos[slug(name) + ".png"] = buf.getvalue()
+        self.save()
+        log("Character bag me save:", name)
+
+    def save(self):
+        if not self.file_id:
+            log("characters.txt nahi hai, save chhoda"); return
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for n, data in self.photos.items():
+                z.writestr(n, data)
+        d_update_bytes(self.svc, self.file_id, buf.getvalue())
 
 # ---------- Gemini ----------
 def gemini(prompt):
@@ -97,12 +150,15 @@ Poori kahani ko 4 part me todo. Har part me 5 scene. Har scene ki boli jaane wal
 Hindi Devanagari me ho, 12-18 shabd ki, aasan bhasha me.
 Har part ke aakhri scene me agle part ka suspense sawal ho. Aakhri part me kahani khatam ho
 aur ek seekh ho.
-Har scene ke liye English me do image prompt do:
+Har scene ke liye English me ye do:
 - bg: sirf jagah/background, koi aadmi nahi
-- char: character kya kar raha hai, peeche se ya side se dikhe, poora shareer
-Character ki shakal har scene me ek jaisi rakho, uska varnan har char prompt me dohrao.
+- char_name: character ka ek shabd ka English naam, jaise rabbit, turtle, ravana.
+  Ek hi character ka naam har scene aur har part me bilkul ek jaisa likho.
+- char_desc: character ki shakal ka varnan, kapde/rang/size ke sath.
+  Ek hi character ka varnan har baar bilkul ek jaisa likho, ek shabd bhi mat badlo.
+- char: character is scene me kya kar raha hai, peeche se ya side se dikhe, poora shareer
 Sirf JSON do, aur kuch nahi. Format:
-{{"title":"Hindi title","parts":[{{"scenes":[{{"line":"...","bg":"...","char":"...","move":"walk"}}]}}]}}
+{{"title":"Hindi title","parts":[{{"scenes":[{{"line":"...","bg":"...","char_name":"rabbit","char_desc":"...","char":"...","move":"walk"}}]}}]}}
 move sirf inme se ek ho: walk, stand, glow, sad, happy"""
     text = gemini(prompt)
     text = re.sub(r"```json|```", "", text).strip()
@@ -140,6 +196,25 @@ def cut_green(path):
     bbox = img.getbbox()
     return img.crop(bbox) if bbox else img
 
+def character_photo(sc, story, cache, seed):
+    """Pehle bag me dhundho, na mile to banao aur bag me save karo."""
+    name = sc.get("char_name") or slug(story.get("title", "character"))
+    img = cache.get(name)
+    if img is not None:
+        return img
+    desc = sc.get("char_desc") or sc.get("char", "")
+    path = "char_new.jpg"
+    prompt = (desc + ", " + sc.get("char", "") +
+              ", full body, plain solid green background, chroma key green screen")
+    if not photo(prompt, path, seed):
+        return None
+    try:
+        img = cut_green(path)
+    except Exception as e:
+        log("Character kata nahi:", e); return None
+    cache.put(name, img)
+    return img
+
 # ---------- Voice ----------
 def voice(text, path):
     subprocess.run(["edge-tts", "--voice", "hi-IN-SwaraNeural", "--pitch=-10Hz",
@@ -158,7 +233,6 @@ def font(size):
 
 def scene_frames(bg_path, char_img, line, title, part_no, seconds, move, out_raw):
     bg = Image.open(bg_path).convert("RGB")
-    # background ko frame se bada rakho taaki camera hil sake
     bg = bg.resize((int(W * 1.25), int(H * 1.25)))
     if char_img is not None:
         cw = int(W * 0.72)
@@ -172,7 +246,6 @@ def scene_frames(bg_path, char_img, line, title, part_no, seconds, move, out_raw
     lines = textwrap.wrap(line, 22)
     for i in range(total):
         t = i / max(1, total - 1)
-        # camera: background dheere-dheere side aur zoom
         x = int((bg.width - W) * t)
         y = int((bg.height - H) * (1 - t) * 0.5)
         frame = bg.crop((x, y, x + W, y + H)).copy()
@@ -204,21 +277,16 @@ def scene_frames(bg_path, char_img, line, title, part_no, seconds, move, out_raw
         proc.stdin.write(frame.tobytes())
     proc.stdin.close(); proc.wait()
 
-def make_reel(story, part_no):
+def make_reel(story, part_no, cache):
     scenes = story["parts"][part_no - 1]["scenes"]
-    clips, audios = [], []
+    clips = []
     for i, sc in enumerate(scenes):
         log(f"Scene {i+1}/{len(scenes)}:", sc["line"][:50])
         seed = random.randint(1, 99999)
         bg_path = f"bg{i}.jpg"
         if not photo(sc["bg"] + ", empty scene, no people, no animals", bg_path, seed):
             raise RuntimeError("Background photo nahi bani")
-        char_img = None
-        char_path = f"char{i}.jpg"
-        if photo(sc["char"] + ", full body, plain solid green background, chroma key green screen",
-                 char_path, seed + 7):
-            try: char_img = cut_green(char_path)
-            except Exception as e: log("Character kata nahi:", e)
+        char_img = character_photo(sc, story, cache, seed + 7)
         time.sleep(5)
         audio = f"a{i}.mp3"
         secs = voice(sc["line"], audio) + 0.4
@@ -241,14 +309,15 @@ def main():
     for name, val in [("GEMINI_API_KEY", GEMINI_KEY), ("GOOGLE_DRIVE_JSON", DRIVE_JSON),
                       ("KAHANI_FOLDER_ID", FOLDER_ID),
                       ("TELEGRAM_BOT_TOKEN_KAHANI", TG_TOKEN), ("TELEGRAM_CHAT_ID", TG_CHAT)]:
-        log(name, "mila:" , bool(val))
+        log(name, "mila:", bool(val))
         if not val: raise RuntimeError(f"Secret nahi mila: {name}")
 
     svc = drive()
     topics_dir = d_folder(svc, FOLDER_ID, "topics")
     ongoing_dir = d_folder(svc, FOLDER_ID, "ongoing")
     done_dir = d_folder(svc, FOLDER_ID, "ho_gaya")
-    d_folder(svc, FOLDER_ID, "characters")
+    characters_dir = d_folder(svc, FOLDER_ID, "characters")
+    cache = CharCache(svc, characters_dir)
 
     _, topics_text = d_read(svc, topics_dir, "topics.txt")
     if not topics_text.strip():
@@ -276,7 +345,7 @@ def main():
     story, part = state["story"], state["part"]
     total = len(story["parts"])
     log(f"{story['title']} - Part {part}/{total}")
-    reel = make_reel(story, part)
+    reel = make_reel(story, part, cache)
     caption = f"{story['title']} | Part {part}/{total}\n{state['topic']}"
     if part < total:
         caption += f"\nAgla part kal. Part {part+1} dekhna hai to comment karo."
