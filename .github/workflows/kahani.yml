@@ -35,7 +35,7 @@ jobs:
           GOOGLE_DRIVE_JSON: ${{ secrets.GOOGLE_DRIVE_JSON }}
           KAHANI_FOLDER_ID: ${{ secrets.KAHANI_FOLDER_ID }}
           TELEGRAM_BOT_TOKEN_KAHANI: ${{ secrets.TELEGRAM_BOT_TOKEN_KAHANI }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: python kahani.py
 
       - name: Reel save karo
