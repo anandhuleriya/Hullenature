@@ -1,4 +1,4 @@
-# VERSION 73 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
+# VERSION 74 - EK SCRIPT, JITNE PART BANE UTNE, LAST PART KE BAAD HO_GAYA ME MOVE - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
 import os, re, json, time, random, subprocess, requests
 from PIL import Image, ImageDraw
 
@@ -25,7 +25,7 @@ DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "")
 GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
 
 HEADERS = {"User-Agent": "HulleNatureReel/1.0 (educational reels; contact via GitHub)"}
-print("VERSION 73 EK SCRIPT 4 PART + TELEGRAM JAWAB")
+print("VERSION 74 EK SCRIPT JITNE PART BANE + HO_GAYA MOVE + TELEGRAM JAWAB")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -86,6 +86,27 @@ def series_text(topic, part_scripts, done=None):
                 "SCRIPT:: " + part_scripts[i].strip(), "", ""]
     return "\n".join(out)
 
+def archive_series(svc, old_text):
+    """Poori ho gayi series ko ho_gaya/ho_gaya_topics.txt me move karo. Ho gaya to True."""
+    if not old_text.strip():
+        return False
+    folders = drive_list(svc, f"'{DRIVE_FOLDER_ID}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false")
+    hg = [f for f in folders if f["name"].lower() in ("ho_gaya", "ho gaya")]
+    if not hg:
+        print("ho_gaya folder nahi mila, move nahi hua")
+        return False
+    files = drive_list(svc, f"'{hg[0]['id']}' in parents and trashed=false")
+    tf = [x for x in files if x["name"] == "ho_gaya_topics.txt"]
+    if not tf:
+        print("ho_gaya_topics.txt nahi mili, move nahi hua")
+        return False
+    from datetime import datetime, timezone, timedelta
+    stamp = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %Y, %I:%M %p")
+    purana = drive_read(svc, tf[0]["id"])
+    drive_update(svc, tf[0]["id"], purana + f"\n\n===== HO GAYA - {stamp} =====\n" + old_text)
+    print("Poori series ho_gaya me move ho gayi")
+    return True
+
 def next_topic(svc):
     folders = drive_list(svc, f"'{DRIVE_FOLDER_ID}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false")
     for name in ("topics", "topic"):
@@ -97,6 +118,7 @@ def next_topic(svc):
                 lines = [l.strip() for l in drive_read(svc, tf[0]["id"]).splitlines() if l.strip()]
                 if lines:
                     print("topics.txt se naya topic:", lines[0])
+                    drive_update(svc, tf[0]["id"], "\n\n".join(lines[1:]))
                     return lines[0]
     return ""
 
@@ -120,20 +142,25 @@ def get_series():
     pending = [k for k in sorted(parts) if k not in done]
     print("series.txt me mile PART:", sorted(parts), "| BAN GAYA:", done, "| bache:", pending)
 
-    # Nayi series: koi Part nahi, ya purani khatam -> ek script likho, 4 Part me todo
+    # Nayi series: koi Part nahi, ya purani khatam -> ek script likho, jitne Part bane utne todo
     if not parts or not pending:
-        if not pending and parts:
-            topic = next_topic(svc)
+        purani_series = text if (parts and not pending) else ""
+        if purani_series:
+            # Backup: last Part ke baad move reh gaya ho to ab move karo, fir ongoing khali
+            if archive_series(svc, purani_series):
+                drive_update(svc, series_file["id"], "")
+            topic, detail = "", ""
+        else:
+            detail = " ".join(scripts.values())[:2000]
         if not topic:
             topic = next_topic(svc)
         if not topic:
             notify("RUK GAYA! Naya topic nahi mila. topics.txt me topic likho.")
             raise SystemExit("naya topic nahi mila")
-        detail = " ".join(scripts.values())[:2000]
-        part_scripts = gemini_full_series(topic, detail, list(range(1, TOTAL_PARTS + 1)))
+        part_scripts = gemini_full_series(topic, detail, None)
         text = series_text(topic, part_scripts)
         drive_update(svc, series_file["id"], text)
-        notify(f"NAYI SERIES TAIYAAR: {topic}, {TOTAL_PARTS} Part ki script ek sath likh di")
+        notify(f"NAYI SERIES TAIYAAR: {topic}, {len(part_scripts)} Part ki script ek sath likh di")
         topic, parts, scripts = parse_series(text)
         done, pending = [], sorted(parts)
     # Series shuru hi nahi hui aur script fix nahi hai -> poori ek sath likho
@@ -142,7 +169,7 @@ def get_series():
         part_scripts = gemini_full_series(topic, detail, sorted(parts))
         text = series_text(topic, part_scripts)
         drive_update(svc, series_file["id"], text)
-        notify(f"SCRIPT TAIYAAR: {topic}, {TOTAL_PARTS} Part ek judi hui script se tode")
+        notify(f"SCRIPT TAIYAAR: {topic}, {len(part_scripts)} Part ek judi hui script se tode")
         topic, parts, scripts = parse_series(text)
         pending = sorted(parts)
     # Kuch Part ban gaye, bache hue ki script fix nahi -> bache hue ek sath likho, pichla suspense jod ke
@@ -182,6 +209,7 @@ def mark_ban_gaya(svc, file_id, text, part):
         new = text + f"\nPART {part} [BAN GAYA - {stamp}]\n"
     drive_update(svc, file_id, new)
     print(f"PART {part} par BAN GAYA likh diya")
+    return new
 
 # ---------- Gemini script ----------
 
@@ -202,13 +230,20 @@ def salvage_parts(txt, part_nums):
     return out
 
 def gemini_full_series(topic, detail, part_nums):
-    """Ek judi hui lambi script likho, phir suspense wali jagah se Part me todo."""
+    """Ek judi hui lambi script likho, phir suspense wali jagah se Part me todo.
+    part_nums None ho to Gemini khud decide karega kitne Part banege, 3 se 6 ke beech."""
+    dynamic = part_nums is None
+    if dynamic:
+        part_nums = [1, 2, 3, 4, 5, 6]
     n = len(part_nums)
+    hissa = ("Topic me jitni baat hai us hisaab se 3 se 6 Part banao. Baat kam hai to 3-4 Part, "
+             "zyada hai to 5-6 Part. Zabardasti Part mat badhao, baat dohrao mat. "
+             "Part number 1 se shuru karke lagatar rakho.") if dynamic else \
+            f"kul {n*95}-{n*110} shabd. Phir use {n} Part me todo. Part number ye hain: {part_nums}"
     prompt = f"""Topic: {topic}
 Detail: {detail}
 
-Pehle man me is topic par ek hi judi hui lambi Hindi voice script socho, kul {n*95}-{n*110} shabd.
-Phir use {n} Part me todo. Part number ye hain: {part_nums}
+Pehle man me is topic par ek hi judi hui lambi Hindi voice script socho, {hissa}
 Har Part 90-110 shabd ka ho, matlab 40 second se 1 minute ki reel.
 Niyam:
 - Har Part wahi se shuru ho jaha pichla Part khatam hua tha. Dobara shuruaat, recap ya 'pichle part me' mat likho.
@@ -239,7 +274,8 @@ Niyam:
                 v = v.strip()
                 v = re.sub(r"\b[Pp]art\s*(\d+|do|teen|char|paanch)\s+ke liye", "Agle part ke liye", v)
                 if v: out[num] = v
-            if sorted(out) == sorted(part_nums) and all(60 <= len(v.split()) <= 140 for v in out.values()):
+            sahi_part = (sorted(out) == list(range(1, len(out) + 1)) and 3 <= len(out) <= 6) if dynamic else sorted(out) == sorted(part_nums)
+            if sahi_part and all(60 <= len(v.split()) <= 140 for v in out.values()):
                 for k in sorted(out): print(f"PART {k} script shabd:", len(out[k].split()))
                 return out
             print("Full script sahi nahi aayi, Part mile:", sorted(out),
@@ -474,7 +510,6 @@ def make_clip(i, scene, seconds):
                or pollinations_photo(q, frame) or commons_photo(q, frame))
         if not got:
             color_background(frame)
-        # photo ko sahi size me lao
         try:
             im = Image.open(frame).convert("RGB")
             im.thumbnail((1600, 2400))
@@ -538,7 +573,6 @@ def post_instagram(caption):
         if up.status_code not in (200, 201):
             print("Upload fail, naya container bana ke dobara try karunga")
             time.sleep(15); continue
-        # Step 3: taiyaari ka wait, har 10 second me check
         ready = False
         for i in range(30):
             s = requests.get(f"https://graph.facebook.com/v21.0/{container_id}",
@@ -595,7 +629,6 @@ def main():
     n = len(clips)
     norm = "".join(f"[{i}:v]fps=30,setsar=1,format=yuv420p[v{i}];" for i in range(n))
     concat = norm + "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0,ass=subs.ass[v]"
-    # AUDIO FIX: 24000 Hz ki jagah 48000 Hz stereo, yahi post fail ki wajah thi
     cmd = ["ffmpeg", "-y"] + inputs + [
         "-filter_complex", concat,
         "-map", "[v]", "-map", f"{n}:a",
@@ -613,8 +646,17 @@ def main():
     caption = f"{title} | Part {part}\n\n{voice}\n\n#nature #facts #hindi #reels #part{part}"
     open("caption.txt", "w", encoding="utf-8").write(caption)
     if post_instagram(caption):
-        mark_ban_gaya(svc, file_id, series_text, part)
+        new_text = mark_ban_gaya(svc, file_id, series_text, part)
         notify(f"POST HO GAYI: {topic} PART {part}")
+        # Last Part tha to poori series abhi ho_gaya me move karo, ongoing khali karo
+        _, all_parts, _ = parse_series(new_text)
+        if all_parts and part == max(all_parts):
+            if archive_series(svc, new_text):
+                drive_update(svc, file_id, "")
+                print("Series poori, ongoing khali kar diya. Agla run naya topic uthayega.")
+                notify(f"SERIES POORI: {topic} ke saare {part} Part ho gaye, ho_gaya me move kar diya. Agla run naya topic uthayega.")
+            else:
+                notify(f"SERIES POORI: {topic} PART {part} post ho gaya, par ho_gaya me move nahi hua. Folder/file check karo.")
     else:
         print(f"POST NAHI HUI, isliye PART {part} par BAN GAYA nahi likha")
         notify(f"POST NAHI HUI: {topic} PART {part}. Instagram jawab: {last_err}")
