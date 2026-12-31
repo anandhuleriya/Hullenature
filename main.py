@@ -1,4 +1,4 @@
-# VERSION 78 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
+# VERSION 80 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
 import os, re, json, time, random, subprocess, requests
 from PIL import Image, ImageDraw
 
@@ -19,13 +19,15 @@ def notify(msg):
 CF_ACCOUNT = os.getenv("CF_ACCOUNT_ID", "")
 CF_TOKEN = os.getenv("CF_TOKEN", "")
 IG_TOKEN = os.getenv("IG_TOKEN", "")
+TG_TOKEN = os.getenv("TG_TOKEN", "").strip()
+TG_CHAT = os.getenv("TG_CHAT_ID", "").strip()
 IG_ID = os.getenv("IG_ID", "")
 PIXABAY_KEY = os.getenv("PIXABAY_KEY", "")
 DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "")
 GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
 
 HEADERS = {"User-Agent": "HulleNatureReel/1.0 (educational reels; contact via GitHub)"}
-print("VERSION 78 EK SCRIPT 4 PART + TELEGRAM JAWAB")
+print("VERSION 80 EK SCRIPT 4 PART + TELEGRAM JAWAB")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -523,7 +525,7 @@ def post_instagram(caption):
         print("Upload try:", attempt)
         r = requests.post(f"https://graph.facebook.com/v21.0/{IG_ID}/media", data={
             "media_type": "REELS", "upload_type": "resumable",
-            "caption": caption, "access_token": IG_TOKEN}, timeout=60)
+            "caption": caption, "thumb_offset": "1000", "share_to_feed": "true", "access_token": IG_TOKEN}, timeout=60)
         print("Step 1 container jawab:", r.status_code, r.text[:300])
         if r.status_code != 200:
             time.sleep(10); continue
@@ -605,7 +607,7 @@ def post_via_url(caption):
     print("Reel ka link:", url)
     r = requests.post(f"https://graph.facebook.com/v21.0/{IG_ID}/media", data={
         "media_type": "REELS", "video_url": url,
-        "caption": caption, "access_token": IG_TOKEN}, timeout=60)
+        "caption": caption, "thumb_offset": "1000", "share_to_feed": "true", "access_token": IG_TOKEN}, timeout=60)
     print("Link wala container jawab:", r.status_code, r.text[:300])
     if r.status_code != 200:
         globals()["last_err"] = "Link container: " + r.text[:180]; return False
@@ -701,7 +703,7 @@ def main():
         "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
         "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
         "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
-        "-video_track_timescale", "30000", "-avoid_negative_ts", "make_zero",
+        "-avoid_negative_ts", "make_zero", "-shortest",
         "-movflags", "+faststart", "reel.mp4"]
     r2 = subprocess.run(cmd2, capture_output=True, text=True)
     if r2.returncode != 0:
@@ -718,7 +720,7 @@ def main():
     print("reel.mp4 ban gaya")
     subprocess.run(["ffmpeg", "-y", "-i", "reel.mp4", "-frames:v", "1", "cover.jpg"],
                    capture_output=True)
-    caption = f"{title} | Part {part}\n\n{voice}\n\n#nature #facts #hindi #reels #part{part}"
+    caption = f"{title} | Part {part}\n\nAgle part ke liye comment karo\n\n#nature #facts #hindi #reels #part{part}"
     open("caption.txt", "w", encoding="utf-8").write(caption)
     if post_instagram(caption) or post_via_url(caption):
         mark_ban_gaya(svc, file_id, series_text, part)
