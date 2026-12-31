@@ -1,4 +1,4 @@
-# VERSION 72 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
+# VERSION 73 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
 import os, re, json, time, random, subprocess, requests
 from PIL import Image, ImageDraw
 
@@ -25,7 +25,7 @@ DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "")
 GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
 
 HEADERS = {"User-Agent": "HulleNatureReel/1.0 (educational reels; contact via GitHub)"}
-print("VERSION 72 EK SCRIPT 4 PART + TELEGRAM JAWAB")
+print("VERSION 73 EK SCRIPT 4 PART + TELEGRAM JAWAB")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -514,6 +514,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 # ---------- Instagram post ----------
 def post_instagram(caption):
+    global last_err
+    last_err = ""
     print("Instagram post shuru, ID ke aakhri 4 ank:", IG_ID[-4:])
     size = os.path.getsize("reel.mp4")
     print("reel MB:", round(size / 1048576, 2))
@@ -532,6 +534,7 @@ def post_instagram(caption):
                 "Authorization": f"OAuth {IG_TOKEN}", "offset": "0",
                 "file_size": str(size), "Content-Type": "application/octet-stream"}, data=f, timeout=300)
         print("Step 2 upload jawab:", up.status_code, up.text[:300])
+        globals()["last_err"] = up.text[:200]
         if up.status_code not in (200, 201):
             print("Upload fail, naya container bana ke dobara try karunga")
             time.sleep(15); continue
@@ -596,7 +599,7 @@ def main():
     cmd = ["ffmpeg", "-y"] + inputs + [
         "-filter_complex", concat,
         "-map", "[v]", "-map", f"{n}:a",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30", "-crf", "24", "-preset", "medium", "-maxrate", "2500k", "-bufsize", "5000k",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30", "-crf", "24", "-preset", "medium", "-maxrate", "2500k", "-bufsize", "5000k", "-profile:v", "high", "-level", "4.1", "-g", "60", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
         "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart", "-shortest", "reel.mp4"]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -614,7 +617,7 @@ def main():
         notify(f"POST HO GAYI: {topic} PART {part}")
     else:
         print(f"POST NAHI HUI, isliye PART {part} par BAN GAYA nahi likha")
-        notify(f"POST NAHI HUI: {topic} PART {part}. BAN GAYA nahi likha, agla run yahi Part banayega.")
+        notify(f"POST NAHI HUI: {topic} PART {part}. Instagram jawab: {last_err}")
         print("Series purani hi rahegi, agla run yahi PART dobara banayega")
     print("HO GAYA")
 
