@@ -1,8 +1,21 @@
-# VERSION 59 - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
+# VERSION 66 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
 import os, re, json, time, random, subprocess, requests
 from PIL import Image, ImageDraw
 
 GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
+
+def notify(msg):
+    token = os.getenv("TG_TOKEN", ""); chat = os.getenv("TG_CHAT_ID", "")
+    print("Telegram token mila:", bool(token), "| chat id mili:", bool(chat))
+    if not token or not chat:
+        print("Telegram set nahi hai, notification nahi gaya:", msg); return
+    try:
+        r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                          data={"chat_id": chat, "text": msg}, timeout=15)
+        print("Telegram jawab:", r.status_code, r.text[:200])
+    except Exception as e:
+        print("Telegram notification fail:", e)
+
 CF_ACCOUNT = os.getenv("CF_ACCOUNT_ID", "")
 CF_TOKEN = os.getenv("CF_TOKEN", "")
 IG_TOKEN = os.getenv("IG_TOKEN", "")
@@ -12,7 +25,7 @@ DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "")
 GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
 
 HEADERS = {"User-Agent": "HulleNatureReel/1.0 (educational reels; contact via GitHub)"}
-print("VERSION 59 PIXABAY + POLLINATIONS + 48000 AUDIO")
+print("VERSION 66 EK SCRIPT 4 PART + TELEGRAM JAWAB")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -45,52 +58,179 @@ def drive_update(svc, file_id, text):
     svc.files().update(fileId=file_id,
         media_body=MediaInMemoryUpload(text.encode(), mimetype="text/plain")).execute()
 
+DONE_PAT = r"BAN\s*GA?YA|HO\s*GA?YA|DONE"
+TOTAL_PARTS = 4
+
+def parse_series(text):
+    topic_m = re.search(r"TOPIC\s*[:\-]\s*(.+)", text, re.I)
+    head_m = re.search(r"^=+\s*\n\s*(.+)\s*\n=+", text, re.M)
+    topic = topic_m.group(1).strip() if topic_m else (head_m.group(1).strip().title() if head_m else "")
+    heads = list(re.finditer(r"^PART\s*(\d+)\b([^\n]*)", text, re.I | re.M))
+    parts, scripts = {}, {}
+    for idx, m in enumerate(heads):
+        num = int(m.group(1))
+        if num in parts: continue
+        parts[num] = m.group(2)
+        e = heads[idx+1].start() if idx+1 < len(heads) else len(text)
+        body = re.sub(r"^-+\s*", "", text[m.end():e].strip())
+        scripts[num] = re.split(r"^STATE::", body, flags=re.M)[0].strip()
+    return topic, parts, scripts
+
+def series_text(topic, part_scripts, done=None):
+    done = done or {}
+    out = [f"TOPIC: {topic}", ""]
+    for i in sorted(part_scripts):
+        mark = done.get(i, "")
+        out += [f"PART {i} [{mark}]" if mark else f"PART {i} [ ]",
+                "------------------------------------",
+                "SCRIPT:: " + part_scripts[i].strip(), "", ""]
+    return "\n".join(out)
+
+def next_topic(svc):
+    folders = drive_list(svc, f"'{DRIVE_FOLDER_ID}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false")
+    for name in ("topics", "topic"):
+        f = [x for x in folders if x["name"].lower() == name]
+        if f:
+            files = drive_list(svc, f"'{f[0]['id']}' in parents and trashed=false")
+            tf = [x for x in files if x["name"] == "topics.txt"]
+            if tf:
+                lines = [l.strip() for l in drive_read(svc, tf[0]["id"]).splitlines() if l.strip()]
+                if lines:
+                    print("topics.txt se naya topic:", lines[0])
+                    return lines[0]
+    return ""
+
 def get_series():
-    """ongoing/series.txt padho. Format: TOPIC: X / PART 3: ... / PART 4: ... / BAN GAYA mark"""
     svc = drive_service()
     folders = drive_list(svc, f"'{DRIVE_FOLDER_ID}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false")
     ongoing = [f for f in folders if f["name"].lower() == "ongoing"]
-    if not ongoing:
-        raise SystemExit("ongoing folder nahi mila")
+    if not ongoing: raise SystemExit("ongoing folder nahi mila")
     files = drive_list(svc, f"'{ongoing[0]['id']}' in parents and trashed=false")
-    series_file = [f for f in files if f["name"] == "series.txt"][0]
-    text = drive_read(svc, series_file["id"])
-    print("ongoing / series.txt akshar:", len(text))
-    print("----- series.txt shuru -----")
-    print(text[:800])
-    print("----- series.txt khatam -----")
-    topic_m = re.search(r"TOPIC\s*[:\-]\s*(.+)", text, re.I)
-    topic = topic_m.group(1).strip() if topic_m else "Deep Ocean Glow"
-    # BAN GAYA usi line par ho ya agli line par, dono chalega
-    hits = list(re.finditer(r"PART\s*(\d+)\b", text, re.I))
-    parts = {}
-    for idx, m in enumerate(hits):
-        end = hits[idx+1].start() if idx+1 < len(hits) else len(text)
-        parts[int(m.group(1))] = text[m.start():end]
-    print("series.txt me mile PART:", sorted(parts))
-    done_pat = r"BAN\s*GA?YA|HO\s*GA?YA|DONE|✅|✔"
+    series_files = [f for f in files if f["name"] == "series.txt"]
+    if not series_files:
+        notify("RUK GAYA! ongoing folder me series.txt nahi mili. Reel nahi banayi.")
+        raise SystemExit("series.txt nahi mili")
+    best = None
+    for f in series_files:
+        t = drive_read(svc, f["id"])
+        if best is None or len(t) > len(best[1]): best = (f, t)
+    series_file, text = best
+    topic, parts, scripts = parse_series(text)
+    done = [k for k in sorted(parts) if re.search(DONE_PAT, parts[k], re.I)]
+    pending = [k for k in sorted(parts) if k not in done]
+    print("series.txt me mile PART:", sorted(parts), "| BAN GAYA:", done, "| bache:", pending)
+
+    # Nayi series: koi Part nahi, ya purani khatam -> ek script likho, 4 Part me todo
+    if not parts or not pending:
+        if not pending and parts:
+            topic = next_topic(svc)
+        if not topic:
+            topic = next_topic(svc)
+        if not topic:
+            notify("RUK GAYA! Naya topic nahi mila. topics.txt me topic likho.")
+            raise SystemExit("naya topic nahi mila")
+        detail = " ".join(scripts.values())[:2000]
+        part_scripts = gemini_full_series(topic, detail, list(range(1, TOTAL_PARTS + 1)))
+        text = series_text(topic, part_scripts)
+        drive_update(svc, series_file["id"], text)
+        notify(f"NAYI SERIES TAIYAAR: {topic}, {TOTAL_PARTS} Part ki script ek sath likh di")
+        topic, parts, scripts = parse_series(text)
+        done, pending = [], sorted(parts)
+    # Series shuru hi nahi hui aur script fix nahi hai -> poori ek sath likho
+    elif not done and not any(v.upper().startswith("SCRIPT::") for v in scripts.values()):
+        detail = " ".join(scripts[k] for k in sorted(scripts))[:3000]
+        part_scripts = gemini_full_series(topic, detail, list(range(1, TOTAL_PARTS + 1)))
+        text = series_text(topic, part_scripts)
+        drive_update(svc, series_file["id"], text)
+        notify(f"SCRIPT TAIYAAR: {topic}, {TOTAL_PARTS} Part ek judi hui script se tode")
+        topic, parts, scripts = parse_series(text)
+        pending = sorted(parts)
+    # Kuch Part ban gaye, bache hue ki script fix nahi -> bache hue ek sath likho, pichla suspense jod ke
+    elif done and pending and not any(scripts[k].upper().startswith("SCRIPT::") for k in pending):
+        prev = " ".join(scripts[k] for k in done)[-1500:]
+        detail = "Pichle Part ki script (suspense yahi se aage badhana hai): " + prev + "\nBache Part ki detail: " + " ".join(scripts[k] for k in pending)[:2000]
+        new_scripts = gemini_full_series(topic, detail, pending)
+        merged = {}
+        for k in sorted(parts):
+            merged[k] = scripts[k][len("SCRIPT::"):].strip() if scripts[k].upper().startswith("SCRIPT::") else scripts[k]
+        merged.update(new_scripts)
+        marks = {k: parts[k].strip().strip("[]") for k in done}
+        text = series_text(topic, merged, marks)
+        drive_update(svc, series_file["id"], text)
+        notify(f"BACHE PART KI SCRIPT TAIYAAR: {topic} Part {pending}, suspense pichle se jod diya")
+        topic, parts, scripts = parse_series(text)
+        done = [k for k in sorted(parts) if re.search(DONE_PAT, parts[k], re.I)]
+        pending = [k for k in sorted(parts) if k not in done]
+
     for k in sorted(parts):
-        print(f"PART {k} BAN GAYA hai:", bool(re.search(done_pat, parts[k], re.I)))
-    pending = [p for p in sorted(parts) if not re.search(done_pat, parts[p], re.I)]
-    if not pending:
-        pending = [max(parts) + 1] if parts else [1]
-    part = pending[0]
+        print(f"PART {k} BAN GAYA hai:", k in done)
     print("ABHI BANNA HAI wale part:", pending)
+    if done != list(range(1, len(done) + 1)) or (done and pending[0] != done[-1] + 1):
+        notify(f"RUK GAYA! {topic} ka Part hisaab galat hai. BAN GAYA: {done}, bache: {pending}. Reel nahi banayi.")
+        raise SystemExit("Part ka hisaab galat hai, ruk gaya")
+    part = pending[0]
     print(f"SERIES chal rahi hai, PART {part} {topic}")
-    return svc, series_file["id"], text, topic, part
+    return svc, series_file["id"], text, topic, part, scripts.get(part, "")
 
 def mark_ban_gaya(svc, file_id, text, part):
-    new = re.sub(rf"(PART\s*{part}\b[^\n]*)", r"\1 BAN GAYA", text, count=1, flags=re.I)
-    if new == text:
-        new = text + f"\nPART {part} BAN GAYA\n"
+    from datetime import datetime, timezone, timedelta
+    stamp = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b, %I:%M %p")
+    new, n = re.subn(rf"^(PART\s*{part}\b)[^\n]*", rf"\1 [BAN GAYA - {stamp}]",
+                     text, count=1, flags=re.I | re.M)
+    if n == 0:
+        new = text + f"\nPART {part} [BAN GAYA - {stamp}]\n"
     drive_update(svc, file_id, new)
     print(f"PART {part} par BAN GAYA likh diya")
 
 # ---------- Gemini script ----------
-def gemini_script(topic, part):
-    prompt = f"""Topic: {topic}, Part {part}. Hindi voice script banao, 100-110 shabd,
+def gemini_full_series(topic, detail, part_nums):
+    """Ek judi hui lambi script likho, phir suspense wali jagah se Part me todo."""
+    n = len(part_nums)
+    prompt = f"""Topic: {topic}
+Detail: {detail}
+
+Pehle man me is topic par ek hi judi hui lambi Hindi voice script socho, kul {n*95}-{n*110} shabd.
+Phir use {n} Part me todo. Part number ye hain: {part_nums}
+Har Part 90-110 shabd ka ho, matlab 40 second se 1 minute ki reel.
+Niyam:
+- Har Part wahi se shuru ho jaha pichla Part khatam hua tha. Dobara shuruaat, recap ya 'pichle part me' mat likho.
+- Aakhri Part ko chhod ke har Part ke aakhir me suspense chhodo, sawal adhoora rakho, phir aakhri line: Agle part ke liye comment karo
+- Agle Part ki pehli line usi suspense ka jawab de.
+- Aakhri Part me poora jawab do, comment wali line mat likho.
+- Number Hindi shabdo me likho, jaise do sau, pachaas. Ank mat likho.
+- Sirf JSON do, aur kuch nahi:
+{{"parts":[{{"part":{part_nums[0]},"voice":"Hindi script..."}}]}}"""
+    models = ["gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+    for model in models:
+        try:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_KEY}",
+                json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=120)
+            print("FULL SCRIPT MODEL:", model, "STATUS:", r.status_code)
+            if r.status_code != 200: continue
+            txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            txt = re.sub(r"```json|```", "", txt).strip()
+            data = json.loads(txt[txt.find("{"):txt.rfind("}")+1])
+            out = {}
+            for item in data.get("parts", []):
+                v = (item.get("voice") or "").strip()
+                v = re.sub(r"\b[Pp]art\s*(\d+|do|teen|char|paanch)\s+ke liye", "Agle part ke liye", v)
+                if v: out[int(item["part"])] = v
+            if sorted(out) == sorted(part_nums) and all(60 <= len(v.split()) <= 140 for v in out.values()):
+                for k in sorted(out): print(f"PART {k} script shabd:", len(out[k].split()))
+                return out
+            print("Full script sahi nahi aayi, Part mile:", sorted(out),
+                  "shabd:", {k: len(v.split()) for k, v in out.items()})
+        except Exception as e:
+            print("FULL SCRIPT ERROR:", model, e)
+    notify(f"RUK GAYA! {topic} ki poori script Gemini se nahi mili. Reel nahi banayi.")
+    raise SystemExit("poori script nahi mili")
+
+def gemini_script(topic, part, detail=""):
+    detail_line = f"\nIs Part ki detail ye hai, script isi par banao, isse bahar ki baat mat jodo:\n{detail}\n" if detail else ""
+    prompt = f"""Topic: {topic}, Part {part}.{detail_line} Hindi voice script banao, 100-110 shabd,
 7 scene. Sirf JSON do:
-{{"title":"Hinglish title","voice":"Hindi script... Part {part+1} ke liye comment karo",
+{{"title":"Hinglish title","voice":"Hindi script... Agle part ke liye comment karo",
 "scenes":[{{"search":"simple english 2-3 shabd","wiki":"Wikipedia title"}}]}}
 Scene search bilkul simple rakho, jaise 'deep ocean', 'sea fish', 'volcano eruption'.
 Mushkil shabd jaise mesopelagic mat likho."""
@@ -298,11 +438,11 @@ def make_clip(i, scene, seconds):
     raw, clip, frame = f"raw{i}.mp4", f"clip{i}.mp4", f"frame{i}.png"
     q = scene.get("search", "nature")
     print(f"Scene {i+1} ({seconds:.1f} second) video dhund raha hu...")
-    got_video = pixabay_video(q, raw)  # Archive band, alag video aa rahi thi
+    got_video = pixabay_video(q, raw)
     if got_video:
         print(f"Scene {i+1} ASLI VIDEO lag gayi")
         src = raw
-        vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,format=yuv420p"
+        vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30"
         cmd = ["ffmpeg", "-y", "-stream_loop", "-1", "-i", src, "-t", str(seconds),
                "-vf", vf, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", clip]
     else:
@@ -320,7 +460,7 @@ def make_clip(i, scene, seconds):
             color_background(frame)
         print(f"Scene {i+1} PHOTO lag gayi")
         cmd = ["ffmpeg", "-y", "-loop", "1", "-i", frame, "-t", str(seconds),
-               "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,format=yuv420p,zoompan=z='min(zoom+0.0015,1.15)':d=1:s=1080x1920",
+               "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,zoompan=z='min(zoom+0.0015,1.15)':d=1:s=1080x1920",
                "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", clip]
     subprocess.run(cmd, check=True, capture_output=True)
     return clip
@@ -343,7 +483,6 @@ Style: Default,Noto Sans Devanagari,64,&H00FFFFFF,&H00000000,&H80000000,1,4,2,2,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [head]
-    # Upar daye taraf PART label aur naam, pure video me rahega
     lines.append(f"Dialogue: 1,{ts(0)},{ts(total)},Default,,0,0,0,,{{\\an9\\fs72\\c&H00FFFF&\\bord4}}PART {part}")
     lines.append(f"Dialogue: 1,{ts(0)},{ts(total)},Default,,0,0,0,,{{\\an7\\fs44\\bord3}}@HULLENATURE")
     for i, c in enumerate(chunks):
@@ -400,9 +539,21 @@ def post_instagram(caption):
 
 # ---------- Main ----------
 def main():
-    svc, file_id, series_text, topic, part = get_series()
-    data = gemini_script(topic, part)
-    title, voice, scenes = data["title"], data["voice"], data["scenes"][:7]
+    notify("Reel banana shuru ho gaya hai")
+    svc, file_id, series_text, topic, part, file_script = get_series()
+    raw = file_script.strip()
+    if raw.upper().startswith("SCRIPT::"):
+        voice = raw[len("SCRIPT::"):].strip()
+        print("SCRIPT:: mila, final script hai")
+        data = gemini_script(topic, part, detail=voice)
+    elif raw:
+        print("SCRIPT:: nahi mila, ye detail hai, Gemini script likhega")
+        data = gemini_script(topic, part, detail=raw); voice = data["voice"]
+    else:
+        data = gemini_script(topic, part); voice = data["voice"]
+    title, scenes = data["title"], data["scenes"][:7]
+    voice = re.sub(r"\b[Pp]art\s*(\d+|do|teen|char|paanch|chhah|saat)\s+ke liye", "Agle part ke liye", voice)
+    voice = re.sub(r"\b[Pp]art\s*\d+\s*", "", voice)
     print("TITLE:", title, "SCENES:", len(scenes), "PART", part)
     print("VOICE SCRIPT:", voice)
     make_voice(voice)
@@ -416,9 +567,7 @@ def main():
         inputs += ["-i", c]
     inputs += ["-i", "voice.mp3"]
     n = len(clips)
-    norm = ";".join(f"[{i}:v]fps=30,scale=1080:1920,setsar=1,format=yuv420p[v{i}]" for i in range(n))
-    concat = norm + ";" + "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0,ass=subs.ass[v]"
-    concat_nosub = norm + ";" + "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v]"
+    concat = "".join(f"[{i}:v]" for i in range(n)) + f"concat=n={n}:v=1:a=0,ass=subs.ass[v]"
     # AUDIO FIX: 24000 Hz ki jagah 48000 Hz stereo, yahi post fail ki wajah thi
     cmd = ["ffmpeg", "-y"] + inputs + [
         "-filter_complex", concat,
@@ -426,15 +575,7 @@ def main():
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30",
         "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart", "-shortest", "reel.mp4"]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        print("FFMPEG ERROR:", r.stderr[-2000:])
-        print("Subtitle hata ke dobara bana raha hu")
-        cmd[cmd.index(concat)] = concat_nosub
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        if r.returncode != 0:
-            print("FFMPEG ERROR 2:", r.stderr[-2000:])
-            raise SystemExit("Reel nahi bani")
+    subprocess.run(cmd, check=True)
     print("reel.mp4 ban gaya")
     subprocess.run(["ffmpeg", "-y", "-i", "reel.mp4", "-frames:v", "1", "cover.jpg"],
                    capture_output=True)
@@ -442,8 +583,10 @@ def main():
     open("caption.txt", "w", encoding="utf-8").write(caption)
     if post_instagram(caption):
         mark_ban_gaya(svc, file_id, series_text, part)
+        notify(f"POST HO GAYI: {topic} PART {part}")
     else:
         print(f"POST NAHI HUI, isliye PART {part} par BAN GAYA nahi likha")
+        notify(f"POST NAHI HUI: {topic} PART {part}. BAN GAYA nahi likha, agla run yahi Part banayega.")
         print("Series purani hi rahegi, agla run yahi PART dobara banayega")
     print("HO GAYA")
 
