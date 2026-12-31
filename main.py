@@ -1,11 +1,11 @@
-# VERSION 66 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
+# VERSION 69 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
 import os, re, json, time, random, subprocess, requests
 from PIL import Image, ImageDraw
 
 GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
 
 def notify(msg):
-    token = os.getenv("TG_TOKEN", ""); chat = os.getenv("TG_CHAT_ID", "")
+    token = os.getenv("TG_TOKEN", "").strip(); chat = os.getenv("TG_CHAT_ID", "").strip()
     print("Telegram token mila:", bool(token), "| chat id mili:", bool(chat))
     if not token or not chat:
         print("Telegram set nahi hai, notification nahi gaya:", msg); return
@@ -25,7 +25,7 @@ DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "")
 GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
 
 HEADERS = {"User-Agent": "HulleNatureReel/1.0 (educational reels; contact via GitHub)"}
-print("VERSION 66 EK SCRIPT 4 PART + TELEGRAM JAWAB")
+print("VERSION 69 EK SCRIPT 4 PART + TELEGRAM JAWAB")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -139,7 +139,7 @@ def get_series():
     # Series shuru hi nahi hui aur script fix nahi hai -> poori ek sath likho
     elif not done and not any(v.upper().startswith("SCRIPT::") for v in scripts.values()):
         detail = " ".join(scripts[k] for k in sorted(scripts))[:3000]
-        part_scripts = gemini_full_series(topic, detail, list(range(1, TOTAL_PARTS + 1)))
+        part_scripts = gemini_full_series(topic, detail, sorted(parts))
         text = series_text(topic, part_scripts)
         drive_update(svc, series_file["id"], text)
         notify(f"SCRIPT TAIYAAR: {topic}, {TOTAL_PARTS} Part ek judi hui script se tode")
@@ -183,6 +183,23 @@ def mark_ban_gaya(svc, file_id, text, part):
     print(f"PART {part} par BAN GAYA likh diya")
 
 # ---------- Gemini script ----------
+
+def salvage_parts(txt, part_nums):
+    """Toote JSON me se bhi script kheench lo"""
+    out = {}
+    hits = list(re.finditer(r'"part"\s*:\s*(\d+)', txt))
+    for i, m in enumerate(hits):
+        num = int(m.group(1))
+        seg = txt[m.end(): hits[i+1].start() if i+1 < len(hits) else len(txt)]
+        v = re.search(r'"voice"\s*:\s*"(.*)', seg, re.S)
+        if not v: continue
+        body = v.group(1).strip()
+        body = re.sub(r'[\s"}\],{]+$', '', body).strip()
+        body = body.replace('\\"', '"').replace('\\n', ' ')
+        if body: out[num] = body
+    print("Toote JSON se nikale Part:", sorted(out))
+    return out
+
 def gemini_full_series(topic, detail, part_nums):
     """Ek judi hui lambi script likho, phir suspense wali jagah se Part me todo."""
     n = len(part_nums)
@@ -200,22 +217,27 @@ Niyam:
 - Number Hindi shabdo me likho, jaise do sau, pachaas. Ank mat likho.
 - Sirf JSON do, aur kuch nahi:
 {{"parts":[{{"part":{part_nums[0]},"voice":"Hindi script..."}}]}}"""
-    models = ["gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+    models = ["gemini-flash-lite-latest"] * 3
     for model in models:
         try:
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_KEY}",
-                json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=120)
+                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}, timeout=120)
             print("FULL SCRIPT MODEL:", model, "STATUS:", r.status_code)
             if r.status_code != 200: continue
             txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
             txt = re.sub(r"```json|```", "", txt).strip()
-            data = json.loads(txt[txt.find("{"):txt.rfind("}")+1])
+            try:
+                data = json.loads(txt[txt.find("{"):txt.rfind("}")+1])
+                raw_parts = {int(i["part"]): (i.get("voice") or "") for i in data.get("parts", [])}
+            except Exception as e:
+                print("JSON toota aaya, script kheench raha hu:", e)
+                raw_parts = salvage_parts(txt, part_nums)
             out = {}
-            for item in data.get("parts", []):
-                v = (item.get("voice") or "").strip()
+            for num, v in raw_parts.items():
+                v = v.strip()
                 v = re.sub(r"\b[Pp]art\s*(\d+|do|teen|char|paanch)\s+ke liye", "Agle part ke liye", v)
-                if v: out[int(item["part"])] = v
+                if v: out[num] = v
             if sorted(out) == sorted(part_nums) and all(60 <= len(v.split()) <= 140 for v in out.values()):
                 for k in sorted(out): print(f"PART {k} script shabd:", len(out[k].split()))
                 return out
@@ -234,12 +256,12 @@ def gemini_script(topic, part, detail=""):
 "scenes":[{{"search":"simple english 2-3 shabd","wiki":"Wikipedia title"}}]}}
 Scene search bilkul simple rakho, jaise 'deep ocean', 'sea fish', 'volcano eruption'.
 Mushkil shabd jaise mesopelagic mat likho."""
-    models = ["gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+    models = ["gemini-flash-lite-latest"] * 3
     for model in models:
         try:
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_KEY}",
-                json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=60)
+                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}, timeout=60)
             print("MODEL:", model, "STATUS:", r.status_code)
             if r.status_code != 200:
                 continue
