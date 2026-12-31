@@ -3,11 +3,8 @@ name: Kahani 2D Reel
 on:
   workflow_dispatch:
   schedule:
-    # India time subah 5 baje = 23:30 UTC (pichhle din)
     - cron: "30 23 * * *"
-    # India time din 11 baje = 05:30 UTC
     - cron: "30 5 * * *"
-    # India time shaam 4 baje = 10:30 UTC
     - cron: "30 10 * * *"
 
 jobs:
@@ -35,7 +32,9 @@ jobs:
           GOOGLE_DRIVE_JSON: ${{ secrets.GOOGLE_DRIVE_JSON }}
           KAHANI_FOLDER_ID: ${{ secrets.KAHANI_FOLDER_ID }}
           TELEGRAM_BOT_TOKEN_KAHANI: ${{ secrets.TELEGRAM_BOT_TOKEN_KAHANI }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_TOKEN: ${{ secrets.CF_TOKEN }}
         run: python kahani.py
 
       - name: Reel save karo
