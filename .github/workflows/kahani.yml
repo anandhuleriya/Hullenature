@@ -1,0 +1,47 @@
+name: Kahani 2D Reel
+
+on:
+  workflow_dispatch:
+  schedule:
+    # India time subah 5 baje = 23:30 UTC (pichhle din)
+    - cron: "30 23 * * *"
+    # India time din 11 baje = 05:30 UTC
+    - cron: "30 5 * * *"
+    # India time shaam 4 baje = 10:30 UTC
+    - cron: "30 10 * * *"
+
+jobs:
+  kahani:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: ffmpeg aur Hindi font lagao
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core
+
+      - name: Library lagao
+        run: pip install requests pillow edge-tts google-api-python-client google-auth
+
+      - name: Kahani reel banao aur Telegram bhejo
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_DRIVE_JSON: ${{ secrets.GOOGLE_DRIVE_JSON }}
+          KAHANI_FOLDER_ID: ${{ secrets.KAHANI_FOLDER_ID }}
+          TELEGRAM_BOT_TOKEN_KAHANI: ${{ secrets.TELEGRAM_BOT_TOKEN_KAHANI }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python kahani.py
+
+      - name: Reel save karo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kahani-reel
+          path: reel.mp4
+          if-no-files-found: ignore
