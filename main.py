@@ -1,4 +1,4 @@
-# VERSION 56 - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
+# VERSION 59 - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
 import os, re, json, time, random, subprocess, requests
 from PIL import Image, ImageDraw
 
@@ -12,7 +12,7 @@ DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "")
 GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
 
 HEADERS = {"User-Agent": "HulleNatureReel/1.0 (educational reels; contact via GitHub)"}
-print("VERSION 56 PIXABAY + POLLINATIONS + 48000 AUDIO")
+print("VERSION 59 PIXABAY + POLLINATIONS + 48000 AUDIO")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -56,12 +56,22 @@ def get_series():
     series_file = [f for f in files if f["name"] == "series.txt"][0]
     text = drive_read(svc, series_file["id"])
     print("ongoing / series.txt akshar:", len(text))
+    print("----- series.txt shuru -----")
+    print(text[:800])
+    print("----- series.txt khatam -----")
     topic_m = re.search(r"TOPIC\s*[:\-]\s*(.+)", text, re.I)
     topic = topic_m.group(1).strip() if topic_m else "Deep Ocean Glow"
+    # BAN GAYA usi line par ho ya agli line par, dono chalega
+    hits = list(re.finditer(r"PART\s*(\d+)\b", text, re.I))
     parts = {}
-    for m in re.finditer(r"PART\s*(\d+)\s*[:\-]?\s*([^\n]*)", text, re.I):
-        parts[int(m.group(1))] = m.group(2).strip()
-    pending = [p for p in sorted(parts) if "BAN GAYA" not in parts[p].upper()]
+    for idx, m in enumerate(hits):
+        end = hits[idx+1].start() if idx+1 < len(hits) else len(text)
+        parts[int(m.group(1))] = text[m.start():end]
+    print("series.txt me mile PART:", sorted(parts))
+    done_pat = r"BAN\s*GA?YA|HO\s*GA?YA|DONE|✅|✔"
+    for k in sorted(parts):
+        print(f"PART {k} BAN GAYA hai:", bool(re.search(done_pat, parts[k], re.I)))
+    pending = [p for p in sorted(parts) if not re.search(done_pat, parts[p], re.I)]
     if not pending:
         pending = [max(parts) + 1] if parts else [1]
     part = pending[0]
@@ -288,7 +298,7 @@ def make_clip(i, scene, seconds):
     raw, clip, frame = f"raw{i}.mp4", f"clip{i}.mp4", f"frame{i}.png"
     q = scene.get("search", "nature")
     print(f"Scene {i+1} ({seconds:.1f} second) video dhund raha hu...")
-    got_video = pixabay_video(q, raw) or archive_video(q, raw)
+    got_video = pixabay_video(q, raw)  # Archive band, alag video aa rahi thi
     if got_video:
         print(f"Scene {i+1} ASLI VIDEO lag gayi")
         src = raw
@@ -316,7 +326,7 @@ def make_clip(i, scene, seconds):
     return clip
 
 # ---------- Subtitle ----------
-def make_subs(voice_text, total):
+def make_subs(voice_text, total, part=1):
     words = voice_text.split()
     chunks = [" ".join(words[i:i+6]) for i in range(0, len(words), 6)]
     per = total / max(len(chunks), 1)
@@ -333,6 +343,9 @@ Style: Default,Noto Sans Devanagari,64,&H00FFFFFF,&H00000000,&H80000000,1,4,2,2,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [head]
+    # Upar daye taraf PART label aur naam, pure video me rahega
+    lines.append(f"Dialogue: 1,{ts(0)},{ts(total)},Default,,0,0,0,,{{\\an9\\fs72\\c&H00FFFF&\\bord4}}PART {part}")
+    lines.append(f"Dialogue: 1,{ts(0)},{ts(total)},Default,,0,0,0,,{{\\an7\\fs44\\bord3}}@HULLENATURE")
     for i, c in enumerate(chunks):
         lines.append(f"Dialogue: 0,{ts(i*per)},{ts((i+1)*per)},Default,,0,0,0,,{c}")
     open("subs.ass", "w", encoding="utf-8").write("\n".join(lines))
@@ -397,7 +410,7 @@ def main():
     print("REEL LAMBAI second:", round(total, 2))
     per = total / len(scenes)
     clips = [make_clip(i, s, per) for i, s in enumerate(scenes)]
-    make_subs(voice, total)
+    make_subs(voice, total, part)
     inputs = []
     for c in clips:
         inputs += ["-i", c]
