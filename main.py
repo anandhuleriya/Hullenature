@@ -1,4 +1,4 @@
-# VERSION 76 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
+# VERSION 78 - EK SCRIPT, 4 PART, SUSPENSE JUDA HUA - Pixabay + Pollinations backup + 48000 audio + IG retry/sleep
 import os, re, json, time, random, subprocess, requests
 from PIL import Image, ImageDraw
 
@@ -25,7 +25,7 @@ DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "")
 GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
 
 HEADERS = {"User-Agent": "HulleNatureReel/1.0 (educational reels; contact via GitHub)"}
-print("VERSION 76 EK SCRIPT 4 PART + TELEGRAM JAWAB")
+print("VERSION 78 EK SCRIPT 4 PART + TELEGRAM JAWAB")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -630,6 +630,24 @@ def post_via_url(caption):
     globals()["last_err"] = "Link publish: " + pub.text[:180]
     return False
 
+
+def telegram_reel_bhejo(caption_text):
+    """Post fail ho to reel Telegram par bhej do, haath se post karne ke liye"""
+    if not TG_TOKEN or not TG_CHAT:
+        print("Telegram ki jaankari nahi hai, reel nahi bheji")
+        return False
+    try:
+        with open("reel.mp4", "rb") as f:
+            r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendVideo",
+                data={"chat_id": TG_CHAT, "caption": caption_text[:1000],
+                      "supports_streaming": "true"},
+                files={"video": ("reel.mp4", f, "video/mp4")}, timeout=300)
+        print("Telegram reel jawab:", r.status_code, r.text[:200])
+        return r.status_code == 200
+    except Exception as e:
+        print("Telegram reel bhejna fail:", e)
+        return False
+
 # ---------- Main ----------
 def main():
     notify("Reel banana shuru ho gaya hai")
@@ -706,9 +724,14 @@ def main():
         mark_ban_gaya(svc, file_id, series_text, part)
         notify(f"POST HO GAYI: {topic} PART {part}")
     else:
-        print(f"POST NAHI HUI, isliye PART {part} par BAN GAYA nahi likha")
         notify(f"POST NAHI HUI: {topic} PART {part}. Instagram jawab: {last_err}")
-        print("Series purani hi rahegi, agla run yahi PART dobara banayega")
+        if telegram_reel_bhejo(f"{topic} PART {part} post nahi hui, reel ye rahi. Haath se post kar do. Caption:\n\n{caption}"):
+            mark_ban_gaya(svc, file_id, series_text, part)
+            notify(f"Reel Telegram par bhej di, isliye PART {part} par BAN GAYA likh diya. Haath se post karna mat bhoolna.")
+            print(f"Telegram par gayi, PART {part} par BAN GAYA likh diya")
+        else:
+            print(f"POST NAHI HUI aur Telegram par bhi nahi gayi, isliye PART {part} par BAN GAYA nahi likha")
+            print("Series purani hi rahegi, agla run yahi PART dobara banayega")
     print("HO GAYA")
 
 if __name__ == "__main__":
