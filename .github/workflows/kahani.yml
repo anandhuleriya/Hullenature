@@ -1,44 +1,30 @@
-name: Kahani 2D Reel
+name: kahani
 
 on:
   workflow_dispatch:
   schedule:
-    # Subah 5 baje India time = 23:30 UTC pichhli raat
     - cron: "30 23 * * *"
-    # Din 11 baje India time = 05:30 UTC
     - cron: "30 5 * * *"
-    # Shaam 4 baje India time = 10:30 UTC
     - cron: "30 10 * * *"
 
-# Ek time par ek hi run chalega. Schedule wala aur haath se chalaya
-# hua ek saath aa jaye to dusra ruk ke intezaar karega, warna
-# dono ek hi part bana ke do baar bhej denge.
 concurrency:
-  group: kahani-reel
+  group: kahani
   cancel-in-progress: false
-
-permissions:
-  contents: read
 
 jobs:
   kahani:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
-      - name: ffmpeg aur Hindi font lagao
+      - name: ffmpeg aur font lagao
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-noto-core
-
-      - name: Library lagao
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+      - name: Python ki cheezen lagao
         run: pip install requests pillow edge-tts google-api-python-client google-auth
-
       - name: Kahani reel banao aur Telegram bhejo
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -50,12 +36,14 @@ jobs:
           CF_TOKEN: ${{ secrets.CF_TOKEN }}
           PYTHONUNBUFFERED: "1"
         run: python kahani.py
-
       - name: Reel save karo
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: kahani-reel
-          path: reel.mp4
+          path: |
+            reel.mp4
+            long.mp4
+            details.txt
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 7
