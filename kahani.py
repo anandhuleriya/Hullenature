@@ -1,14 +1,14 @@
-# VERSION KAHANI-8 - HAR NAAM TEENO JAGAH EK JAISA, PHOTO KA CLOUDFLARE BACKUP
+# VERSION KAHANI-11 - CHARACTER HAR KAHANI ME WAHI, EK SCENE ME DO CHARACTER
 import os, re, io, json, time, math, base64, random, zipfile, subprocess, requests
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance, ImageStat
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "")
-KAHANI_FOLDER_ID = os.getenv("KAHANI_FOLDER_ID", "")
-TELEGRAM_BOT_TOKEN_KAHANI = os.getenv("TELEGRAM_BOT_TOKEN_KAHANI", "")
-TG_CHAT_ID = os.getenv("TG_CHAT_ID", "")
-CF_ACCOUNT_ID = os.getenv("CF_ACCOUNT_ID", "")
-CF_TOKEN = os.getenv("CF_TOKEN", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GOOGLE_DRIVE_JSON = os.getenv("GOOGLE_DRIVE_JSON", "").strip()
+KAHANI_FOLDER_ID = os.getenv("KAHANI_FOLDER_ID", "").strip()
+TELEGRAM_BOT_TOKEN_KAHANI = os.getenv("TELEGRAM_BOT_TOKEN_KAHANI", "").strip()
+TG_CHAT_ID = os.getenv("TG_CHAT_ID", "").strip()
+CF_ACCOUNT_ID = os.getenv("CF_ACCOUNT_ID", "").strip()
+CF_TOKEN = os.getenv("CF_TOKEN", "").strip()
 
 W, H, FPS = 720, 1280, 24
 STYLE = (", 2D flat cartoon animation style, vibrant colors, clean bold outlines, "
@@ -48,6 +48,7 @@ def tg_text(msg):
     return False
 
 def tg_video(path, caption):
+    log("Reel ka size MB:", round(os.path.getsize(path) / 1048576, 2))
     for tareeka in ("sendVideo", "sendDocument"):
         for attempt in range(3):
             try:
@@ -65,7 +66,6 @@ def tg_video(path, caption):
                 log("Telegram", tareeka, "fail:", e)
             time.sleep(8)
         log(tareeka, "se nahi gaya, dusra tareeka")
-    tg_text("Reel ban gayi thi lekin bhejni nahi gayi.\n" + caption)
     return False
 
 # ---------- Drive ----------
@@ -88,12 +88,11 @@ def d_folder(svc, parent, name):
                                     "parents": [parent]}, fields="id").execute()["id"]
 
 def d_read(svc, parent, name):
-    try:
-        found = d_list(svc, parent, name)
-        if not found: return ""
-        return svc.files().get_media(fileId=found[0]["id"]).execute().decode("utf-8", "ignore")
-    except Exception as e:
-        log(name, "padh nahi paya, khali maan liya:", e); return ""
+    found = d_list(svc, parent, name)
+    if not found:
+        log(name, "file hi nahi mili")
+        return ""
+    return svc.files().get_media(fileId=found[0]["id"]).execute().decode("utf-8", "ignore")
 
 def d_update(svc, file_id, data, mime):
     from googleapiclient.http import MediaInMemoryUpload
@@ -108,25 +107,21 @@ def d_update(svc, file_id, data, mime):
     raise last
 
 def d_write(svc, parent, name, text):
-    if not svc or not parent:
-        log(name, "save chhoda, Drive nahi hai"); return False
     try:
         found = d_list(svc, parent, name)
         if not found:
-            log(name, "file hi nahi hai, save chhoda"); return False
+            log(name, "file hi nahi hai, save nahi hua"); return False
         d_update(svc, found[0]["id"], text.encode("utf-8"), "text/plain")
         return True
     except Exception as e:
-        log(name, "save nahi hua, aage badh raha hun:", e); return False
+        log(name, "save nahi hua:", e); return False
 
 def slug(name):
     return re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_") or "photo"
 
 class Bag:
-    def __init__(self, svc=None, characters_dir=None):
+    def __init__(self, svc, characters_dir):
         self.svc, self.file_id, self.photos = svc, None, {}
-        if not svc or not characters_dir:
-            log("Bag nahi hai, photo har baar nayi banegi"); return
         try:
             found = d_list(svc, characters_dir, "characters.txt")
             if not found:
@@ -173,7 +168,7 @@ class Bag:
         buf = io.BytesIO(); img.save(buf, "PNG")
         self.put_bytes(key, buf.getvalue())
 
-# ---------- Gemini ----------
+# ---------- Gemini: kahani sirf yahi banayega ----------
 def gemini(prompt):
     for chakkar in range(3):
         for model in MODELS:
@@ -182,7 +177,9 @@ def gemini(prompt):
             try:
                 r = requests.post(url, json={
                     "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.85}}, timeout=60)
+                    "generationConfig": {"temperature": 0.85,
+                                         "responseMimeType": "application/json"}},
+                    timeout=60)
                 if r.status_code == 200:
                     log("Script is model se aayi:", model)
                     return r.json()["candidates"][0]["content"]["parts"][0]["text"]
@@ -210,6 +207,9 @@ def saaf_story(data, topic):
                 "char_name": str(sc.get("char_name") or "hero"),
                 "char_desc": str(sc.get("char_desc") or sc.get("char") or "cute cartoon character"),
                 "char": str(sc.get("char") or "standing and looking ahead"),
+                "char2_name": str(sc.get("char2_name") or "").strip(),
+                "char2_desc": str(sc.get("char2_desc") or "").strip(),
+                "char2": str(sc.get("char2") or "standing and looking ahead"),
                 "move": sc.get("move") if sc.get("move") in
                         ("walk", "stand", "glow", "sad", "happy") else "stand",
             })
@@ -224,17 +224,22 @@ def make_story(topic):
 Ye mashhoor kahani usi character ke doosre pahlu se sunani hai, jaise wo khud apni baat bata raha ho.
 Asli kahani ki ghatnayen rakho, lekin matlab aur ehsaas us character ki taraf se ho.
 Poori kahani ko 4 part me todo. Har part me 5 scene. Har scene ki boli jaane wali line
-Hindi Devanagari me ho, 12-18 shabd ki, aasan bhasha me.
+Hindi Devanagari me ho, 12-18 shabd ki, aasan bhasha me. Number Hindi shabdo me likho.
 Har part ke aakhri scene me agle part ka suspense sawal ho. Aakhri part me kahani khatam ho
 aur ek seekh ho.
 Har scene ke liye English me ye do:
 - bg_name: jagah ka ek shabd ka English naam. Ek hi jagah ka naam har baar ek jaisa.
 - bg: sirf jagah ka varnan, koi aadmi nahi. Ek hi jagah ka varnan har baar ek jaisa.
-- char_name: character ka ek shabd ka English naam. Har baar ek jaisa.
-- char_desc: character ki shakal, kapde/rang/size. Har baar bilkul ek jaisa.
-- char: character is scene me kya kar raha hai, peeche se ya side se, poora shareer
+- char_name: pehle character ka ek shabd ka English naam. Har baar ek jaisa.
+- char_desc: pehle character ki shakal, kapde/rang/size. Har baar bilkul ek jaisa.
+- char: pehla character is scene me kya kar raha hai, poora shareer
+- char2_name: dusre character ka ek shabd ka English naam, agar is scene me dusra
+  character bhi hai. Kahani ke dono mukhya character aksar ek saath dikhao.
+  Agar scene me sirf ek hi hai to khali chhodo.
+- char2_desc: dusre character ki shakal, kapde/rang/size. Har baar bilkul ek jaisa.
+- char2: dusra character is scene me kya kar raha hai, poora shareer
 Sirf JSON do, aur kuch nahi. Format:
-{{"title":"Hindi title","parts":[{{"scenes":[{{"line":"...","bg_name":"jungle","bg":"...","char_name":"rabbit","char_desc":"...","char":"...","move":"walk"}}]}}]}}
+{{"title":"Hindi title","parts":[{{"scenes":[{{"line":"...","bg_name":"jungle","bg":"...","char_name":"tortoise","char_desc":"...","char":"...","char2_name":"rabbit","char2_desc":"...","char2":"...","move":"walk"}}]}}]}}
 move sirf inme se ek ho: walk, stand, glow, sad, happy"""
     last = None
     for attempt in range(2):
@@ -245,7 +250,7 @@ move sirf inme se ek ho: walk, stand, glow, sad, happy"""
             last = e; log("Script nahi bani:", e)
     raise RuntimeError(f"Kahani nahi bani, topic wahi rahega, agli baar fir try hoga. ({last})")
 
-# ---------- Photo: pehle Pollinations, 402 aye to Cloudflare ----------
+# ---------- Photo: pehle Cloudflare, na bane to Pollinations ----------
 def photo_theek(path, green=False):
     try:
         chhoti = Image.open(path).convert("RGB").resize((72, 128))
@@ -279,6 +284,11 @@ def cloudflare_photo(prompt, path, green=False):
                     open(path, "wb").write(base64.b64decode(data))
                     if photo_theek(path, green):
                         log("Photo Cloudflare se bani"); return True
+                    log("Cloudflare photo kharab aayi, dobara")
+                    continue
+            elif r.status_code == 429:
+                log("Cloudflare free limit khatam, Pollinations par ja raha hun")
+                return False
             else:
                 log("Cloudflare photo fail", r.status_code, r.text[:200])
         except Exception as e:
@@ -286,7 +296,7 @@ def cloudflare_photo(prompt, path, green=False):
         time.sleep(5)
     return False
 
-def photo(prompt, path, seed, green=False):
+def pollinations_photo(prompt, path, seed, green=False):
     from urllib.parse import quote
     base = f"https://image.pollinations.ai/prompt/{quote(prompt + STYLE)}"
     raste = [f"{base}?width=720&height=1280&seed={seed}&nologo=true",
@@ -298,17 +308,19 @@ def photo(prompt, path, seed, green=False):
             if r.status_code == 200 and len(r.content) > 20000:
                 open(path, "wb").write(r.content)
                 if photo_theek(path, green):
-                    if i: log(f"Photo {i+1}ve raste se bani")
-                    return True
+                    log("Photo Pollinations se bani"); return True
             elif r.status_code == 402:
-                log("Pollinations paisa mang raha hai, Cloudflare par ja raha hun")
-                break
+                log("Pollinations paisa mang raha hai"); return False
             else:
-                log("Photo nahi aayi, code", r.status_code)
+                log("Pollinations photo nahi aayi, code", r.status_code)
         except Exception as e:
-            log("Photo fail:", e)
+            log("Pollinations fail:", e)
         time.sleep(5)
-    return cloudflare_photo(prompt, path, green)
+    return False
+
+def photo(prompt, path, seed, green=False):
+    return (cloudflare_photo(prompt, path, green)
+            or pollinations_photo(prompt, path, seed, green))
 
 def rang_wala_bg(path, seed):
     rnd = random.Random(seed)
@@ -357,20 +369,22 @@ def bg_photo(sc, bag, seed, out_path):
     else:
         rang_wala_bg(out_path, seed)
 
-def character_photo(sc, story, bag, seed):
-    name = sc.get("char_name") or slug(story.get("title", "character"))
-    img = bag.get_img(slug(name) + ".png")
+def character_photo(name, desc, action, bag, seed):
+    """Character ek baar banta hai, fir har part aur har kahani me bag se uthta hai."""
+    if not name:
+        return None
+    key = slug(name) + ".png"
+    img = bag.get_img(key)
     if img is not None: return img
-    desc = sc.get("char_desc") or sc.get("char", "")
-    if not photo(desc + ", " + sc.get("char", "") +
+    if not photo((desc or name) + ", " + (action or "standing") +
                  ", full body, plain solid green background, chroma key green screen",
                  "char_new.jpg", seed, green=True):
-        log("Character nahi bana, bina character chalega"); return None
+        log(name, "nahi bana, bina uske chalega"); return None
     try:
         img = cut_green("char_new.jpg")
     except Exception as e:
-        log("Character kata nahi:", e); return None
-    bag.put_img(slug(name) + ".png", img)
+        log(name, "kata nahi:", e); return None
+    bag.put_img(key, img)
     return img
 
 # ---------- Awaaz ----------
@@ -443,18 +457,20 @@ def subtitle_lines(line, fnt):
     if cur: lines.append(cur)
     return line.split(), lines, space
 
-def scene_frames(bg_path, char_img, line, title, part_no, seconds, move,
+def scene_frames(bg_path, char_imgs, line, title, part_no, seconds, move,
                  out_raw, scene_no=0):
     bg = Image.open(bg_path).convert("RGB")
     bg = ImageEnhance.Sharpness(ImageEnhance.Contrast(
         ImageEnhance.Color(bg).enhance(1.18)).enhance(1.06)).enhance(1.25)
     bg = bg.resize((int(W * 1.4), int(H * 1.4)))
-    base_char = None
-    if char_img is not None:
-        cw = int(W * 0.72); ch = int(char_img.height * cw / char_img.width)
+    base_chars = []
+    for char_img in char_imgs:
+        if char_img is None: continue
+        hissa = 0.52 if len([c for c in char_imgs if c]) > 1 else 0.72
+        cw = int(W * hissa); ch = int(char_img.height * cw / char_img.width)
         if ch > int(H * 0.58):
             ch = int(H * 0.58); cw = int(char_img.width * ch / char_img.height)
-        base_char = char_img.resize((cw, ch))
+        base_chars.append(char_img.resize((cw, ch)))
     rnd = random.Random(scene_no * 77 + part_no)
     kan = [(rnd.uniform(0, W), rnd.uniform(0, H), rnd.uniform(2, 5),
             rnd.uniform(8, 26), rnd.uniform(0, 6.28)) for _ in range(42)]
@@ -483,24 +499,29 @@ def scene_frames(bg_path, char_img, line, title, part_no, seconds, move,
             px_ = kx + 18 * math.sin(samay * 0.7 + phase)
             d.ellipse([px_, py, px_ + size, py + size],
                       fill=(255, 240, 190, int(70 + 60 * abs(math.sin(samay + phase)))))
-        if base_char is not None:
-            saans = 1 + 0.015 * math.sin(samay * 2 * math.pi * 0.8)
+        for n, base_char in enumerate(base_chars):
+            saans = 1 + 0.015 * math.sin(samay * 2 * math.pi * 0.8 + n * 1.7)
             c = base_char.resize((int(base_char.width * saans),
                                   int(base_char.height * saans)))
             if move == "walk":
-                c = c.rotate(2.5 * math.sin(samay * 2 * math.pi * 2),
+                c = c.rotate(2.5 * math.sin(samay * 2 * math.pi * 2 + n),
                              resample=Image.BILINEAR, expand=True)
             elif move == "sad":
                 c = c.rotate(3 * t, resample=Image.BILINEAR, expand=True)
             elif move == "happy":
-                c = c.rotate(2 * math.sin(samay * 2 * math.pi * 3),
+                c = c.rotate(2 * math.sin(samay * 2 * math.pi * 3 + n),
                              resample=Image.BILINEAR, expand=True)
-            cx = (W - c.width) // 2
-            if move == "walk":
-                cx = int(-c.width * 0.3 + (W * 0.75) * t)
-            bob = int(12 * abs(math.sin(samay * 2 * math.pi * 2))) if move == "walk" else 0
+            if len(base_chars) == 1:
+                cx = (W - c.width) // 2
+                if move == "walk":
+                    cx = int(-c.width * 0.3 + (W * 0.75) * t)
+            elif n == 0:
+                cx = int(W * 0.02 + (30 * t if move == "walk" else 0))
+            else:
+                cx = int(W - c.width - W * 0.02 - (30 * t if move == "walk" else 0))
+            bob = int(12 * abs(math.sin(samay * 2 * math.pi * 2 + n))) if move == "walk" else 0
             if move == "happy":
-                bob = int(16 * abs(math.sin(samay * 2 * math.pi * 3)))
+                bob = int(16 * abs(math.sin(samay * 2 * math.pi * 3 + n)))
             cy = H - c.height - 215 - bob
             if move == "sad": cy += int(25 * t)
             parchhai = Image.new("RGBA", (c.width, 46), (0, 0, 0, 0))
@@ -586,20 +607,25 @@ def jodo(clips, out="reel.mp4"):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return out
 
-def ek_scene(sc, story, part_no, bag, music, i):
+def ek_scene(sc, bag, music, i, title, part_no):
     seed = random.randint(1, 99999)
     bg_path = f"bg{i}.jpg"
     bg_photo(sc, bag, seed, bg_path)
-    char_img = character_photo(sc, story, bag, seed + 7)
+    char_imgs = [character_photo(sc.get("char_name"), sc.get("char_desc"),
+                                 sc.get("char"), bag, seed + 7)]
+    if sc.get("char2_name"):
+        log("Is scene me do character:", sc["char_name"], "aur", sc["char2_name"])
+        char_imgs.append(character_photo(sc["char2_name"], sc.get("char2_desc"),
+                                         sc.get("char2"), bag, seed + 21))
     audio = f"a{i}.mp3"
     secs = voice(sc["line"], audio) + 0.4
     raw = f"s{i}.mp4"
     try:
-        scene_frames(bg_path, char_img, sc["line"], story["title"], part_no,
+        scene_frames(bg_path, char_imgs, sc["line"], title, part_no,
                      secs, sc.get("move", "stand"), raw, scene_no=i)
     except Exception as e:
         log("Hilne wala scene fail:", e)
-        photo_wala_scene(bg_path, sc["line"], story["title"], part_no, secs, raw)
+        photo_wala_scene(bg_path, sc["line"], title, part_no, secs, raw)
     clip = f"c{i}.mp4"
     koshish = []
     if music:
@@ -627,7 +653,7 @@ def make_reel(story, part_no, bag):
     for i, sc in enumerate(scenes):
         log(f"Scene {i+1}/{len(scenes)}:", sc["line"][:50])
         try:
-            clips.append(ek_scene(sc, story, part_no, bag, music, i))
+            clips.append(ek_scene(sc, bag, music, i, story["title"], part_no))
         except Exception as e:
             log(f"Scene {i+1} chhod diya, baki se reel banegi:", e)
     if not clips:
@@ -636,19 +662,19 @@ def make_reel(story, part_no, bag):
 
 # ---------- Main ----------
 def main():
-    for name, val in [("GEMINI_API_KEY", GEMINI_API_KEY),
-                      ("GOOGLE_DRIVE_JSON", GOOGLE_DRIVE_JSON),
-                      ("KAHANI_FOLDER_ID", KAHANI_FOLDER_ID),
-                      ("TELEGRAM_BOT_TOKEN_KAHANI", TELEGRAM_BOT_TOKEN_KAHANI),
-                      ("TG_CHAT_ID", TG_CHAT_ID),
-                      ("CF_ACCOUNT_ID", CF_ACCOUNT_ID), ("CF_TOKEN", CF_TOKEN)]:
+    log("VERSION KAHANI-11 chal raha hai")
+    secrets = [("GEMINI_API_KEY", GEMINI_API_KEY),
+               ("GOOGLE_DRIVE_JSON", GOOGLE_DRIVE_JSON),
+               ("KAHANI_FOLDER_ID", KAHANI_FOLDER_ID),
+               ("TELEGRAM_BOT_TOKEN_KAHANI", TELEGRAM_BOT_TOKEN_KAHANI),
+               ("TG_CHAT_ID", TG_CHAT_ID),
+               ("CF_ACCOUNT_ID", CF_ACCOUNT_ID), ("CF_TOKEN", CF_TOKEN)]
+    for name, val in secrets:
         log(name, "mila:", bool(val))
-    if not TELEGRAM_BOT_TOKEN_KAHANI or not TG_CHAT_ID:
-        raise RuntimeError("Telegram ka secret nahi mila")
+    gayab = [name for name, val in secrets if not val]
+    if gayab:
+        raise RuntimeError("Ye secret nahi mile: " + ", ".join(gayab))
 
-    svc = topics_dir = ongoing_dir = done_dir = None
-    bag = Bag()
-    topics_text = series_text = done_text = ""
     try:
         svc = drive()
         topics_dir = d_folder(svc, KAHANI_FOLDER_ID, "topics")
@@ -659,8 +685,9 @@ def main():
         series_text = d_read(svc, ongoing_dir, "series.txt")
         done_text = d_read(svc, done_dir, "ho_gaya_topics.txt")
     except Exception as e:
-        log("Drive nahi khula, bina Drive ke chalega:", e)
-        svc = None
+        raise RuntimeError(f"Drive nahi khula, isliye ruk gaya. Reel banata to "
+                           f"ho gaya mark save nahi hota aur wahi part bar bar "
+                           f"banta. Wajah: {e}")
 
     if not topics_text.strip():
         topics_text = "\n\n".join(DEFAULT_TOPICS)
@@ -688,21 +715,25 @@ def main():
         tg_text(f"Nayi kahani shuru: {topic}\nGemini script bana raha hai...")
         state = {"topic": topic, "ho_gaye_part": [], "part": 1,
                  "story": make_story(topic)}
-        d_write(svc, ongoing_dir, "series.txt", state_text(state))
+        if not d_write(svc, ongoing_dir, "series.txt", state_text(state)):
+            raise RuntimeError("Script Drive me save nahi hui, ruk gaya")
 
     story = state["story"]
     total = len(story["parts"])
     part = min(max(1, state["part"]), total)
     log(f"{story['title']} - Part {part}/{total}, ho gaye:", state["ho_gaye_part"])
     reel = make_reel(story, part, bag)
+    log("Reel ban gayi, GitHub me kahani-reel naam se save ho jayegi")
     caption = f"{story['title']} | Part {part}/{total}\n{state['topic']}"
     if part < total:
         caption += f"\nAgla part kal. Part {part+1} dekhna hai to comment karo."
     gaya = tg_video(reel, caption)
 
     if not gaya:
-        log("Reel bhejni nahi gayi, part aage nahi badhaya")
+        log("Reel Telegram par nahi gayi, isliye ho gaya mark nahi kiya")
+        log("Part wahi rahega, agli baar wahi part fir banega")
         return
+
     if part not in state["ho_gaye_part"]:
         state["ho_gaye_part"].append(part)
     if part >= total:
@@ -716,8 +747,12 @@ def main():
         tg_text(f"Kahani poori ho gayi: {story['title']}\nAgli baar naya topic chalega.")
     else:
         state["part"] = part + 1
-        d_write(svc, ongoing_dir, "series.txt", state_text(state))
-        log("Part", part, "ho gaya. Ho gaye part:", state["ho_gaye_part"])
+        if d_write(svc, ongoing_dir, "series.txt", state_text(state)):
+            log("Part", part, "Telegram par gaya, ho gaya mark kar diya")
+            log("Ho gaye part:", state["ho_gaye_part"])
+        else:
+            tg_text(f"Part {part} Telegram par chala gaya lekin Drive me ho gaya "
+                    f"mark save nahi hua. Agli baar wahi part fir aa sakta hai.")
     log("Ho gaya")
 
 if __name__ == "__main__":
