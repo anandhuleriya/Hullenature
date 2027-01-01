@@ -1,4 +1,4 @@
-# VERSION KAHANI-16 - 4 PART KE BAAD 16:9 LONG VIDEO + YOUTUBE DETAILS
+# VERSION KAHANI-17 - CHHUPA DOOSRA PAHLU + SUSPENSE + DETAILS KE AAKHIR ME SCRIPT
 import os, re, io, json, time, math, base64, random, zipfile, subprocess, requests
 from collections import deque
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance, ImageStat
@@ -264,6 +264,14 @@ def make_story(topic):
 Ye mashhoor kahani usi character ke doosre pahlu se sunani hai. Ek sunane wala
 poori kahani samjha raha hai, jaise "Usne socha tha ki..." wale andaz me.
 Asli kahani ki ghatnayen rakho, lekin matlab aur ehsaas us character ki taraf se ho.
+Doosra pahlu matlab wo baat jo koi nahi janta. Jaise khargosh hara ku, sirf so gaya
+isliye nahi, uske peeche ki chhupi wajah kya thi. Aisi hi ek chhupi wajah socho jo
+asli kahani se judti ho, taaki sunne wala bole arre ye to pata hi nahi tha.
+Kahani jhoothi mat banao, ghatna wahi rakho, wajah aur man ki baat nayi rakho.
+Har part ki pehli line me hook wala sawal ho. Beech me ek majedar ya hansi wali
+baat ho. Character ke man ki baat batao, uska dar, lalach, ghamand ya majboori.
+Har part ke aakhir me baat adhoori chhodo, jawab mat do. Agle part ki pehli line
+usi adhoori baat ka jawab de. Seekh sabse aakhir me do, pehle bilkul mat batao.
 Poori kahani ko 4 part me todo. Har part me 5 scene.
 Har scene ke liye do line do, dono ka matlab bilkul ek:
 - line: Hindi Devanagari me, 12-18 shabd, aasan bhasha. Ye boli jayegi.
@@ -328,10 +336,15 @@ Sirf JSON do:
                 "Aisi kahani roz dekhne ke liye subscribe karo aur comment me batao "
                 "agli kahani kaun si sunni hai.")
         tags = "hindi kahani, kahani, moral story hindi, bachon ki kahani"
+    script_lines = []
+    for p, part in enumerate(story["parts"]):
+        script_lines.append(f"PART {p+1}:")
+        script_lines += [sc["line_hinglish"] or sc["line"] for sc in part["scenes"]]
+        script_lines.append("")
     poori = (f"TITLE:\n{title}\n\nDESCRIPTION:\n{desc}\n\nCHAPTERS:\n{chapters}\n\n"
-             f"TAGS:\n{tags}")
+             f"TAGS:\n{tags}\n\nSCRIPT:\n" + "\n".join(script_lines).strip())
     open("details.txt", "w", encoding="utf-8").write(poori)
-    log("YouTube details ban gayi")
+    log("YouTube details ban gayi, aakhir me script bhi hai")
     return poori
 
 # ---------- Photo ----------
@@ -559,7 +572,6 @@ def subtitle_lines(line, fnt):
     return line.split(), lines, space
 
 def cover_bg(path):
-    """Background ko bina kheenche poori screen par fit karo, chahe size koi bhi ho."""
     bg = Image.open(path).convert("RGB")
     bg = ImageEnhance.Sharpness(ImageEnhance.Contrast(
         ImageEnhance.Color(bg).enhance(1.08)).enhance(1.03)).enhance(1.12)
@@ -778,7 +790,6 @@ def make_reel(story, part_no, bag):
     return jodo(clips, "reel.mp4")
 
 def make_long(story, bag):
-    """Charon part ek saath, 16:9. Photo bag se ayengi, nayi nahi banegi."""
     log("LONG VIDEO banana shuru, photo bag se ayengi")
     size_badlo(1280, 720)
     music = make_music()
@@ -807,16 +818,16 @@ def long_bhejo(state, bag):
     details = youtube_details(story, state["topic"], part_starts)
     gaya = tg_video(long_path, f"{story['title']} | Poori Kahani | YouTube ke liye")
     if gaya:
-        tg_text("Long video upar bhej di hai. YouTube ki details ye rahi:\n\n" + details)
+        tg_text("Long video upar bhej di hai. YouTube ki details, aakhir me script ke saath, ye rahi:\n\n" + details)
     else:
         tg_text("Long video ban gayi hai lekin Telegram par nahi gayi, "
                 "【entity-GitHub Actions¦canonical_name=GitHub】 me kahani-reel naam se long.mp4 milegi, "
-                "wahan se download kar lo.\n\nYouTube ki details ye rahi:\n\n" + details)
+                "wahan se download kar lo.\n\nYouTube ki details, aakhir me script ke saath, ye rahi:\n\n" + details)
     return True
 
 # ---------- Main ----------
 def main():
-    log("VERSION KAHANI-16 chal raha hai")
+    log("VERSION KAHANI-17 chal raha hai")
     secrets = [("GEMINI_API_KEY", GEMINI_API_KEY),
                ("GOOGLE_DRIVE_JSON", GOOGLE_DRIVE_JSON),
                ("KAHANI_FOLDER_ID", KAHANI_FOLDER_ID),
@@ -875,12 +886,7 @@ def main():
                 long_bhejo(state, bag)
                 kahani_khatam(state)
                 return
-            if not dono_character_hain(state["story"]) or not hinglish_hai(state["story"]):
-                log("Purani script me Hinglish nahi hai, nayi script bana raha hun, "
-                    "part wahi rahega")
-                state["story"] = make_story(state["topic"])
-                if not d_write(svc, ongoing_dir, "series.txt", state_text(state)):
-                    raise RuntimeError("Nayi script Drive me save nahi hui")
+            log("Ban chuki kahani waisi hi chalegi, script dobara nahi banegi")
         except RuntimeError:
             raise
         except Exception as e:
@@ -904,7 +910,7 @@ def main():
     part = min(max(1, state["part"]), total)
     log(f"{story['title']} - Part {part}/{total}, ho gaye:", state["ho_gaye_part"])
     reel = make_reel(story, part, bag)
-    log("Reel ban gayi, GitHub me kahani-reel naam se save ho jayegi")
+    log("Reel ban gayi, 【entity-GitHub¦canonical_name=GitHub】 me kahani-reel naam se save ho jayegi")
     caption = f"{story['title']} | Part {part}/{total}\n{state['topic']}"
     if part < total:
         caption += f"\nAgla part kal. Part {part+1} dekhna hai to comment karo."
