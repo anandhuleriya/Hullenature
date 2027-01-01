@@ -3,9 +3,22 @@ name: Kahani 2D Reel
 on:
   workflow_dispatch:
   schedule:
+    # Subah 5 baje India time = 23:30 UTC pichhli raat
     - cron: "30 23 * * *"
+    # Din 11 baje India time = 05:30 UTC
     - cron: "30 5 * * *"
+    # Shaam 4 baje India time = 10:30 UTC
     - cron: "30 10 * * *"
+
+# Ek time par ek hi run chalega. Schedule wala aur haath se chalaya
+# hua ek saath aa jaye to dusra ruk ke intezaar karega, warna
+# dono ek hi part bana ke do baar bhej denge.
+concurrency:
+  group: kahani-reel
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   kahani:
@@ -35,6 +48,7 @@ jobs:
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_TOKEN: ${{ secrets.CF_TOKEN }}
+          PYTHONUNBUFFERED: "1"
         run: python kahani.py
 
       - name: Reel save karo
@@ -44,3 +58,4 @@ jobs:
           name: kahani-reel
           path: reel.mp4
           if-no-files-found: ignore
+          retention-days: 3
