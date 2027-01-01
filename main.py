@@ -1,5 +1,5 @@
-# VERSION 82 - VERSION 81 WALA HI CODE + KAHANI WALE CHANGE (NIGRANI + SCENE SAMAJH + DRIVE DOC FIX + HO GYA)
-# Niyam nahi badle: 4 Part, ek judi script, suspense, comment line, bag, long video, Telegram fallback sab waisa hi.
+# VERSION 83 - VERSION 82 WALA HI CODE + HAR PART TELEGRAM PAR BHI
+# Niyam nahi badle: 4 Part, ek judi script, suspense, comment line, bag, long video sab waisa hi.
 import os, re, io, json, time, random, zipfile, subprocess, requests
 from PIL import Image, ImageDraw
 
@@ -14,7 +14,7 @@ W, H = 1080, 1920
 TOTAL_PARTS = 4
 DONE_PAT = r"BAN\s*GA?YA|HO\s*GA?YA|DONE"
 last_err = ""
-print("VERSION 82 = 81 + NIGRANI + SCENE SAMAJH + DOC FIX + HO GYA")
+print("VERSION 83 = 82 + HAR PART TELEGRAM PAR BHI")
 print("Cloudflare secret mila:", bool(CF_ACCOUNT and CF_TOKEN))
 print("Instagram secret mila:", bool(IG_TOKEN and IG_ID))
 print("Pixabay key mili:", bool(PIXABAY_KEY))
@@ -69,7 +69,6 @@ def _download(svc, req):
     return buf.getvalue()
 
 def drive_read(svc, file_id):
-    # KAHANI WALA FIX: file Google Doc nikli to 403 nahi, export karke padho
     meta = svc.files().get(fileId=file_id, fields="name,mimeType").execute()
     if str(meta.get("mimeType", "")).startswith("application/vnd.google-apps"):
         print("NIGRANI: ye file Google Doc hai, export karke padh raha hu:", meta.get("name"))
@@ -177,7 +176,6 @@ def ho_gaya_topics(svc):
         print("NIGRANI: ho_gaya padha nahi gaya, bina uske chalega:", e); return []
 
 def ho_gaya_me_dalo(svc, topic):
-    # Long ban jane ke baad hi topic Ho gya me jayega, topics se hatega
     try:
         folder = folder_mila(svc, ["ho gya", "ho_gaya", "ho gaya", "ho_gya"])
         if folder:
@@ -348,7 +346,6 @@ Niyam:
 
 GENERIC = {"nature", "deep ocean", "ocean", "sea", "water", "animal", "forest", "earth", "sky"}
 def nigrani_scenes(scenes, topic):
-    # Beech wala supervisor: har scene ko dekh ke kami pakadta aur wahi theek karta hai
     saaf, dekhe = [], set()
     for i, s in enumerate(scenes[:7]):
         if not isinstance(s, dict): s = {"search": str(s)}
@@ -408,7 +405,8 @@ Script:
 Sirf JSON do:
 {{"title":"YouTube title Hinglish me, 70 akshar se kam, raaz wala",
 "description":"Lambi description Hinglish me 8-10 line. Pehli 2 line me hook, fir video me kya milega, aakhir me subscribe aur comment ki baat. Hashtag mat dalo.",
-"tags":["15 tag Hindi aur Hinglish, jaise mystery facts hindi, rahasya"]}}"""
+"tags":["15 tag Hindi aur Hinglish, jaise mystery facts hindi, rahasya"],
+"hashtags":["10 hashtag, jaise #MysteryFactsHindi #Rahasya #HindiKahani"]}}"""
     for _ in range(3):
         txt = gemini_json(prompt, 60)
         if not txt: continue
@@ -420,7 +418,8 @@ Sirf JSON do:
     print("Details Gemini se nahi bani, apni bana raha hu")
     return {"title": topic + " | Mystery Facts Hindi",
             "description": f"{topic} ka poora raaz, charon part ek saath.\nAisi mystery video roz dekhne ke liye subscribe karo, comment me batao agli mystery kaun si ho.",
-            "tags": ["mystery facts hindi", "rahasya", "nature facts", "hindi facts"]}
+            "tags": ["mystery facts hindi", "rahasya", "nature facts", "hindi facts"],
+            "hashtags": ["#MysteryFactsHindi", "#Rahasya", "#HindiKahani"]}
 
 # ---------- Voice / media ----------
 def make_voice(text, path="voice.mp3"):
@@ -695,6 +694,31 @@ def build_video(topic, part, voice, scenes, out_name, pehchan=""):
         print("Video saaf ho gayi:", out_name)
     return total
 
+def telegram_video_bhejo(path, caption_text):
+    if not TG_TOKEN or not TG_CHAT:
+        print("Telegram ki jaankari nahi hai, video nahi bheji"); return False
+    if os.path.getsize(path) > 49 * 1048576:
+        print(path, "50 MB se badi hai, Telegram bot nahi bhej sakta"); return False
+    try:
+        with open(path, "rb") as f:
+            r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendVideo",
+                data={"chat_id": TG_CHAT, "caption": caption_text[:1000], "supports_streaming": "true"},
+                files={"video": (path, f, "video/mp4")}, timeout=300)
+        print("Telegram video jawab:", r.status_code, r.text[:200]); return r.status_code == 200
+    except Exception as e:
+        print("Telegram video bhejna fail:", e); return False
+
+def telegram_document_bhejo(path, caption_text):
+    if not TG_TOKEN or not TG_CHAT: return False
+    try:
+        with open(path, "rb") as f:
+            r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendDocument",
+                data={"chat_id": TG_CHAT, "caption": caption_text[:1000]},
+                files={"document": (path, f, "text/plain")}, timeout=120)
+        print("Telegram document jawab:", r.status_code, r.text[:200]); return r.status_code == 200
+    except Exception as e:
+        print("Telegram document fail:", e); return False
+
 def long_banao(svc, file_id, series_text, topic):
     global W, H
     _, parts, scripts = parse_series(series_text)
@@ -728,13 +752,28 @@ def long_banao(svc, file_id, series_text, topic):
         chapters = "\n".join(f"{int(s//60):02d}:{int(s%60):02d} Part {i+1}" for i, s in enumerate(starts))
         tags = det.get("tags") or []
         if isinstance(tags, list): tags = ", ".join(str(t) for t in tags)
+        hashtags = det.get("hashtags") or []
+        if isinstance(hashtags, list):
+            hashtags = " ".join(str(h) if str(h).startswith("#") else "#" + str(h).replace(" ", "") for h in hashtags)
         details = (f"TITLE:\n{det.get('title','')}\n\nDESCRIPTION:\n{det.get('description','')}\n\n"
-                   f"CHAPTERS:\n{chapters}\n\nTAGS:\n{tags}\n\nSCRIPT:\n{poori_script}")
+                   f"CHAPTERS:\n{chapters}\n\nTAGS:\n{tags}\n\nHASHTAGS:\n{hashtags}\n\nSCRIPT:\n{poori_script}")
         open("details.txt", "w", encoding="utf-8").write(details)
-        if telegram_video_bhejo("long.mp4", f"{topic} | Poori Mystery | YouTube ke liye long video"):
-            notify_lamba("Long video upar bhej di. YouTube ki details, aakhir me script ke saath:\n\n" + details)
+        gaya = telegram_video_bhejo("long.mp4", f"{topic} | Poori Mystery | YouTube ke liye long video")
+        if not gaya and os.path.getsize("long.mp4") > 49 * 1048576:
+            print("Long video badi hai, chhoti karke Telegram bhej raha hu")
+            try:
+                subprocess.run(["ffmpeg", "-y", "-i", "long.mp4", "-vf", "scale=1280:720",
+                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "30",
+                                "-c:a", "aac", "-b:a", "96k", "long_small.mp4"],
+                               check=True, capture_output=True)
+                gaya = telegram_video_bhejo("long_small.mp4", f"{topic} | Poori Mystery | YouTube ke liye long video")
+            except Exception as e:
+                print("Chhoti nahi bani:", e)
+        telegram_document_bhejo("details.txt", f"{topic} | Title, Description, Chapters, Tags, Hashtags aur poori Script")
+        if gaya:
+            notify_lamba("Long video upar bhej di. YouTube ki details, hashtag aur aakhir me script ke saath:\n\n" + details)
         else:
-            notify_lamba("Long video ban gayi lekin Telegram par nahi gayi, GitHub me long.mp4 milegi.\n\nYouTube ki details, aakhir me script ke saath:\n\n" + details)
+            notify_lamba("Long video ban gayi lekin Telegram par nahi gayi, GitHub me long.mp4 milegi.\n\nYouTube ki details, hashtag aur aakhir me script ke saath:\n\n" + details)
         mark_long(svc, file_id, series_text, "LONG_BAN_GAYA")
         ho_gaya_me_dalo(svc, topic)
         print("LONG VIDEO HO GAYI")
@@ -840,20 +879,6 @@ def post_via_url(caption):
         print("POST HO GAYI link se"); return True
     last_err = "Link publish: " + pub.text[:180]; return False
 
-def telegram_video_bhejo(path, caption_text):
-    if not TG_TOKEN or not TG_CHAT:
-        print("Telegram ki jaankari nahi hai, video nahi bheji"); return False
-    if os.path.getsize(path) > 49 * 1048576:
-        print(path, "50 MB se badi hai, Telegram bot nahi bhej sakta"); return False
-    try:
-        with open(path, "rb") as f:
-            r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendVideo",
-                data={"chat_id": TG_CHAT, "caption": caption_text[:1000], "supports_streaming": "true"},
-                files={"video": (path, f, "video/mp4")}, timeout=300)
-        print("Telegram video jawab:", r.status_code, r.text[:200]); return r.status_code == 200
-    except Exception as e:
-        print("Telegram video bhejna fail:", e); return False
-
 def main():
     notify("Reel banana shuru ho gaya hai")
     svc, file_id, series_text, topic, part, file_script = get_series()
@@ -887,6 +912,11 @@ def main():
     if post_instagram(caption) or post_via_url(caption):
         series_text = mark_ban_gaya(svc, file_id, series_text, part)
         notify(f"POST HO GAYI: {topic} PART {part}")
+        if telegram_video_bhejo("reel.mp4", f"{topic} PART {part} Instagram par post ho gayi, reel ye rahi. Caption:\n\n{caption}"):
+            print(f"PART {part} Telegram par bhi bhej diya")
+        else:
+            notify(f"PART {part} Instagram par post ho gayi lekin Telegram par reel nahi gayi. GitHub me reel.mp4 milegi.")
+            print(f"PART {part} Telegram par nahi gaya, BAN GAYA pehle hi likh diya hai")
         if part >= TOTAL_PARTS:
             series_text = mark_long(svc, file_id, series_text, "LONG_PENDING")
             long_try(svc, file_id, series_text, topic)
