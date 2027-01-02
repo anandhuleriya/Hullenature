@@ -1,4 +1,4 @@
-# VERSION KAHANI-21 - BACHCHON KI KAHANI + 50-60 SEC REEL + AGENT CHECKER
+# VERSION KAHANI-24 - BACHCHON KI KAHANI + 50-60 SEC REEL + AGENT CHECKER
 # Badlav V18 se:
 # 1) Ramayana/Mahabharata/Krishna topic BAND - sirf janwar/Panchatantra/bachchon ki kahani
 # 2) Reel 50-60 sec: har part 6 scene, har line 16-20 shabd, voice slow
@@ -54,7 +54,28 @@ def expression_bucket(e):
     return EXPRESSION_BUCKET.get(str(e or "").strip().lower(), "udass")
 
 def log(*a): print(*a, flush=True)
-def state_text(state): return json.dumps(state, ensure_ascii=False, indent=2)
+def state_text(state):
+    # Upar insaan ke padhne ke liye, neeche code ke liye JSON
+    story = state.get("story", {})
+    ho_gaye = state.get("ho_gaye_part", [])
+    lines = [f"KAHANI: {story.get('title','')}",
+             f"TOPIC: {state.get('topic','')}", ""]
+    for p, part in enumerate(story.get("parts", []), 1):
+        haal = "BAN GAYA" if p in ho_gaye else ("AB YE BANEGA" if p == state.get("part", 1) else "baaki hai")
+        lines.append(f"PART {p} [{haal}]")
+        for sc in part.get("scenes", []):
+            lines.append("  " + (sc.get("line_hinglish") or sc.get("line", "")))
+        lines.append("")
+    lines.append("--- ISKE NEECHE CODE KE LIYE HAI, HAATH MAT LAGANA ---")
+    lines.append(json.dumps(state, ensure_ascii=False))
+    return "\n".join(lines)
+
+def state_padho(text):
+    # Naya format ho ya purana sirf JSON, dono chalega
+    if "--- ISKE NEECHE" in text:
+        text = text.split("--- ISKE NEECHE", 1)[1]
+        text = text[text.find("{"):]
+    return json.loads(text)
 
 # ---------- Line saaf: Ek/Do/Teen number hatao ----------
 NUMBER_SHABD = ("ek", "do", "teen", "char", "chaar", "paanch", "panch",
@@ -271,6 +292,11 @@ def agent_check_script(story, topic):
             pehla = sc["line"].split()[0].strip(",:.").lower() if sc["line"].split() else ""
             if pehla in NUMBER_SHABD and i > 0:
                 kamiya.append(f"{jagah}: line number se shuru hai - '{sc['line'][:30]}'")
+            english_shabd = ("the", "was", "and", "you", "know", "with", "when", "that")
+            if sum(1 for w in sc.get("line_hinglish", "").lower().split() if w.strip(".,?") in english_shabd) >= 3:
+                kamiya.append(f"{jagah}: neeche English likha hai, Hinglish hona chahiye - '{sc['line_hinglish'][:35]}'")
+            if p == 0 and i == 0 and not any(h in sc["line"] for h in ("!", "?", "रुको", "सुनो", "लेकिन", "सच")):
+                kamiya.append("Pehli line me hook nahi hai, bachcha rukega nahi")
             if sc["line"] == sc.get("line_hinglish"):
                 kamiya.append(f"{jagah}: line aur line_hinglish ek jaisi, Devanagari nahi aayi")
             if any(d in sc["line"].lower() for d in DUKH_SHABD) and sc["expression"] == "khush":
@@ -384,23 +410,57 @@ def dono_character_hain(story):
 def hinglish_hai(story):
     return all(sc.get("line_hinglish") for part in story["parts"] for sc in part["scenes"])
 
+
+def script_bhasha_theek(story):
+    # line Devanagari me honi chahiye, line_hinglish Roman Hindi me, English nahi
+    english = ("the","was","and","you","know","with","when","that","his","were","had")
+    galat = 0; kul = 0
+    for part in story["parts"]:
+        for sc in part["scenes"]:
+            kul += 1
+            dev = sum(1 for ch in sc["line"] if "\u0900" <= ch <= "\u097f")
+            if dev < 10:
+                galat += 1; log("Bhasha galat, line Devanagari nahi:", sc["line"][:40]); continue
+            shabd = [w.strip(".,?").lower() for w in sc.get("line_hinglish","").split()]
+            if sum(1 for w in shabd if w in english) >= 3:
+                galat += 1; log("Bhasha galat, hinglish English hai:", sc["line_hinglish"][:40])
+    log(f"Bhasha check: {kul-galat}/{kul} scene theek")
+    return galat == 0
+
 def make_story(topic):
     prompt = f"""Tum bachchon ke liye Hindi kahani likhne wale ho. Topic: {topic}
 Ye sirf bachchon ki janwar/Panchatantra kahani hai. Ramayana, Mahabharata,
 raja-rani, ladai, marna-kaatna bilkul nahi. Pyari, majedar, seekh wali kahani.
-Ye mashhoor kahani usi character ke doosre pahlu se sunani hai. Ek sunane wala
-poori kahani samjha raha hai, jaise "Usne socha tha ki..." wale andaz me.
+Ye mashhoor kahani usi character ke doosre pahlu se sunani hai.
+ANDZ SABSE ZAROORI HAI: aise likho jaise koi baitha bachchon ko kahani
+SUNA raha ho, report nahi padh raha. Matlab:
+- Baat-cheet wali bhasha: "Ruko ruko...", "Fir kya hua pata hai?", "Aur tabhi...",
+  "Suno suno...", "Lekin ek baat thi...", "Hmm, ab socho..."
+- Har line pichli line se judi ho. Line khatam ho to agli line usi baat ko aage
+  badhaye, nayi baat achanak shuru na ho.
+- Beech beech me chhoti line bhi rakho suspense ke liye: "Aur tabhi... khataak!"
+  "Sab chup ho gaye." "Fir jo hua, wo kisi ne socha nahi tha."
+- Character ki boli bhi dalo: usne kaha, "Arre wah!"
+- Awaaz wale shabd dalo: khataak, dhadaam, sarsarahat, chup... bilkul chup.
+- Sawal puchho sunne wale se, jawab agli line me do.
 Asli kahani ki ghatnayen rakho, lekin matlab aur ehsaas us character ki taraf se ho.
-Har part ki pehli line me hook wala sawal ho. Beech me ek majedar baat ho.
-Har part ke aakhir me baat adhoori chhodo, jawab mat do.
+HOOK: Har part ki PEHLI line pehle 3 second me pakad le. Aisi line jo sun ke
+bachcha ruk jaye. Jaise: "Ruko! Us din jo hua, wo main aaj tak nahi bhoola..."
+ya "Sab kehte hain galti meri thi... lekin sach kuch aur tha!"
+Seedhi jaankari wali pehli line bilkul nahi, jaise "Ek bandar ped par baitha tha" - ye hook nahi hai.
+Beech me ek majedar baat ho. Har part ke aakhir me baat adhoori chhodo,
+jawab mat do, suspense par roko: "Aur tabhi peeche se awaaz aayi..."
 Agle part ki pehli line usi ka jawab de. Seekh sabse aakhir me do.
 Poori kahani ko 4 part me todo. Har part me 6 scene.
 Har part ki reel 50-60 second ki hogi, isliye har line lambi rakho.
 Har scene ke liye:
-- line: Hindi Devanagari me, 16-20 shabd. Number Hindi shabdo me.
+- line: Hindi DEVANAGARI aksharo me, 16-20 shabd. Jaise "रुको! उस दिन जो हुआ..."
+  Roman me "Ruko! Us din..." likha to script fenk di jayegi. Number Hindi shabdo me.
 - line ke start me Ek, Do, Teen, Char, Paanch ya 1,2,3 kabhi mat likho.
   Scene number line me bilkul nahi hoga.
-- line_hinglish: wahi line Roman aksharo me. line se alag hogi, copy nahi.
+- line_hinglish: wahi Hindi line Roman aksharo me. English me anuvaad BILKUL nahi.
+  Jaise line "रुको! उस दिन जो हुआ..." hai to line_hinglish "Ruko! Us din jo hua..." hogi.
+  "Do you know..." jaisi English line galat hai, aisi mat do.
 - title_hinglish: chhota title Roman me, 5 shabd se zyada nahi.
 Har part ke aakhri scene me suspense sawal. Aakhri part me kahani khatam aur seekh.
 Har scene ke liye English me ye bhi do, ye photo ke liye hai, soch ke likho:
@@ -428,6 +488,9 @@ move sirf inme se ek: walk, stand, glow, sad, happy"""
             if not (dono_character_hain(story) and hinglish_hai(story)):
                 log("Script me dusra character ya Hinglish nahi aya, dobara")
                 last = RuntimeError("dusra character ya Hinglish nahi aya"); continue
+            if not script_bhasha_theek(story):
+                log("Script ki bhasha galat aayi, Gemini se dobara mang raha hun")
+                last = RuntimeError("line Devanagari nahi ya hinglish English hai"); continue
             kamiya, salah = agent_check_script(story, topic)
             if len(kamiya) < sabse_kam: sabse_achhi, sabse_kam = story, len(kamiya)
             if len(kamiya) > 6 and attempt == 0:
@@ -685,11 +748,26 @@ def character_photo(name, desc, bag, seed, expression="udass", action="", prop="
 def duration(path):
     return float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
         "format=duration", "-of", "csv=p=0", path]).decode().strip())
-def voice(text, path):
-    # Bachchon ke liye thodi slow aur saaf awaaz, reel 50-60 sec me aayegi
-    for awaaz, pitch, rate in [("hi-IN-SwaraNeural", "-5Hz", "-12%"),
-                               ("hi-IN-SwaraNeural", "-5Hz", "-8%"),
-                               ("hi-IN-MadhurNeural", "-5Hz", "-10%")]:
+def voice(text, path, expression="udass", scene_no=0, total_scene=6):
+    # Kahani sunane wali awaaz: mood ke hisaab se speed aur pitch badlegi
+    # Pehla scene hook hai - thoda tez aur uncha. Aakhri scene suspense - slow, neecha.
+    if scene_no == 0:
+        rate, pitch = "-6%", "+4Hz"
+    elif scene_no == total_scene - 1:
+        rate, pitch = "-22%", "-10Hz"
+    elif expression == "khush":
+        rate, pitch = "-8%", "+3Hz"
+    elif expression == "dara":
+        rate, pitch = "-18%", "-6Hz"
+    elif expression == "gussa":
+        rate, pitch = "-10%", "-4Hz"
+    else:
+        rate, pitch = "-14%", "-5Hz"
+    # Rukne ke nishan: ... par voice rukti hai, ! par zor padta hai
+    text = text.replace("...", "… ").replace("..", "… ")
+    for awaaz, pitch, rate in [("hi-IN-SwaraNeural", pitch, rate),
+                               ("hi-IN-SwaraNeural", "-5Hz", "-12%"),
+                               ("hi-IN-MadhurNeural", "-5Hz", "-12%")]:
         try:
             subprocess.run(["edge-tts", "--voice", awaaz, "--pitch=" + pitch,
                             "--rate=" + rate, "--text", text, "--write-media", path],
@@ -883,7 +961,7 @@ def ek_scene(sc, bag, music, i, title, part_no, pehchan=""):
         char_imgs.append(character_photo(sc["char2_name"], sc.get("char2_desc"), bag, seed + 21,
                                          sc.get("expression", "udass"), "", ""))
     caption = sc.get("line_hinglish") or sc["line"]; audio = f"a{pehchan}{i}.mp3"
-    secs = voice(sc["line"], audio) + 0.4; raw = f"s{pehchan}{i}.mp4"
+    secs = voice(sc["line"], audio, sc.get("expression", "udass"), i, 6) + 0.55; raw = f"s{pehchan}{i}.mp4"
     try:
         scene_frames(bg_path, char_imgs, caption, title, part_no, secs, sc.get("move", "stand"), raw, scene_no=i)
     except Exception as e:
@@ -927,6 +1005,39 @@ def make_long(story, bag):
     out = jodo(clips, "long.mp4"); size_badlo(1080, 1920)
     log("Long video ban gayi, lambai:", round(duration(out))); return out, part_starts
 
+
+
+def user_script_se_story(text):
+    # User ne seedhi script likhi hai, direction/expression Gemini bharega
+    # User ki line badli nahi jayegi, sirf scene me baanti jayegi
+    prompt = f"""Neeche user ne khud kahani ki script likhi hai. Tumhe isko scene me baantna hai.
+NIYAM:
+- User ki line KA SHABD MAT BADLO. Jaisa likha hai waisa hi rakho.
+- Script ko 4 part me baanto, har part me 6 scene. Line kam hon to ek line ko
+  do hisse me tod do, zyada hon to jod do, lekin shabd wahi rahen.
+- line Devanagari me do. User ne Roman me likha hai to use Devanagari me badal do,
+  shabd wahi rahenge. line_hinglish Roman Hindi me, English anuvaad bilkul nahi.
+- Har scene ke liye English me ye bharo: bg_name, bg (15 shabd se zyada, koi janwar nahi),
+  char_name, char_desc (12 shabd se zyada, har baar ek jaisa), char2_name, char2_desc,
+  action (8-12 shabd), expression (happy/sad/scared/angry/clever/surprised/proud/tired),
+  prop, samay (subah/din/shaam/raat), move (walk/stand/glow/sad/happy)
+- title_hinglish chhota sa, 5 shabd se zyada nahi.
+Sirf JSON do, format:
+{{"title_hinglish":"...","parts":[{{"scenes":[{{"line":"...","line_hinglish":"...","bg_name":"jungle","bg":"...","char_name":"bandar","char_desc":"...","char2_name":"","char2_desc":"","action":"...","expression":"happy","prop":"","samay":"din","move":"stand"}}]}}]}}
+
+USER KI SCRIPT:
+{text[:6000]}"""
+    for attempt in range(3):
+        try:
+            t = re.sub(r"```json|```", "", gemini(prompt)).strip()
+            story = saaf_story(json.loads(t[t.find("{"):t.rfind("}") + 1]), "User ki script")
+            if script_bhasha_theek(story):
+                log("User ki script scene me bant gayi, direction bhar gaya")
+                return story
+            log("User script ki bhasha theek nahi aayi, dobara")
+        except Exception as e:
+            log("User script nahi banti:", e)
+    raise RuntimeError("Tumhari script scene me nahi bant payi, series.txt waisi hi rakhi hai")
 
 # ---------- YouTube Thumbnail ----------
 def thumbnail_gemini(story, topic):
@@ -1038,7 +1149,7 @@ def long_bhejo(state, bag):
 
 # ---------- Main ----------
 def main():
-    log("VERSION KAHANI-21 chal raha hai")
+    log("VERSION KAHANI-24 chal raha hai")
     secrets = [("GEMINI_API_KEY", GEMINI_API_KEY), ("GOOGLE_DRIVE_JSON", GOOGLE_DRIVE_JSON),
                ("KAHANI_FOLDER_ID", KAHANI_FOLDER_ID),
                ("TELEGRAM_BOT_TOKEN_KAHANI", TELEGRAM_BOT_TOKEN_KAHANI),
@@ -1072,9 +1183,19 @@ def main():
         d_write(svc, topics_dir, "topics.txt", "\n\n".join(rest))
         tg_text(f"Kahani poori ho gayi: {state['story']['title']}\nLong video bhi ban gayi. Agli baar naya topic chalega.")
     state = None
-    if series_text.strip():
+    if series_text.strip() and "{" not in series_text:
+        # JSON nahi hai matlab user ne khud script likhi hai
+        log("series.txt me tumhari likhi script mili, direction bhar raha hun")
+        tg_text("Tumhari likhi script mil gayi. Direction, expression, background bhar raha hun, line tumhari waisi hi rahegi...")
+        story = user_script_se_story(series_text.strip())
+        state = {"topic": story["title"] + " | User ki script", "ho_gaye_part": [],
+                 "part": 1, "story": story}
+        if not d_write(svc, ongoing_dir, "series.txt", state_text(state)):
+            raise RuntimeError("Script Drive me save nahi hui, ruk gaya")
+        tg_text(f"Script taiyaar hai: {story['title']}\nAb Part 1 ban raha hai...")
+    elif series_text.strip():
         try:
-            state = json.loads(series_text)
+            state = state_padho(series_text)
             if any(b in state.get("topic", "").lower() for b in BAND_TOPIC):
                 log("Purani series band topic ki hai, khali karke nayi bachchon ki kahani shuru")
                 d_write(svc, ongoing_dir, "series.txt", ""); state = None
